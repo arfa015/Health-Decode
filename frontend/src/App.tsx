@@ -187,34 +187,82 @@ function AnalyzePage() {
   const [privacyScrub, setPrivacyScrub] = useState(false)
   const [familyProfile, setFamilyProfile] = useState<FamilyProfile>('Self')
   const [request, setRequest] = useState<AsyncState<ReportSummary>>({ status: 'idle', data: null, error: null })
-  const handleFile = (nextFile?: File) => {
+  const [uploadedReport, setUploadedReport] = useState<ReportSummary | null>(null)
+
+  const handleFile = async (nextFile?: File) => {
     if (!nextFile) return
     const allowed = ['application/pdf', 'image/jpeg', 'image/png']
-    if (!allowed.includes(nextFile.type)) { setError('Choose a readable PDF, JPG, or PNG laboratory report. Other documents are not supported.'); return }
-    if (nextFile.size > 10 * 1024 * 1024) { setError('Keep the file under 10 MB for this prototype.'); return }
-    setError(''); setSampleLoaded(false); setMode('upload'); setFile(nextFile); setProcessing(true)
-    window.setTimeout(() => setProcessing(false), 900)
-  }
-  const loadSample = async () => {
-    setError(''); setRequest({ status: 'loading', data: null, error: null }); setProcessing(true)
+    if (!allowed.includes(nextFile.type)) {
+      setError('Choose a readable PDF, JPG, or PNG laboratory report. Other documents are not supported.')
+      return
+    }
+    if (nextFile.size > 10 * 1024 * 1024) {
+      setError('Keep the file under 10 MB for this prototype.')
+      return
+    }
+    setError('')
+    setUploadedReport(null)
+    setSampleLoaded(false)
+    setMode('upload')
+    setFile(nextFile)
+    setProcessing(true)
+    setRequest({ status: 'loading', data: null, error: null })
     try {
-      const data = await withRetry(() => demoApi.loadReport(simulateError), 1)
-      setRequest({ status: 'success', data, error: null }); setSampleLoaded(true); setFile(null); setProcessing(false); setSimulateError(false)
-    } catch (requestError) {
-      setRequest({ status: 'error', data: null, error: requestError instanceof Error ? requestError.message : 'The sample report could not be loaded.' }); setProcessing(false)
+      const summary = await healthDecodeApi.uploadReport(nextFile)
+      setUploadedReport(summary)
+      setRequest({ status: 'success', data: summary, error: null })
+    } catch (uploadError) {
+      const message =
+        uploadError instanceof ApiError
+          ? uploadError.message
+          : uploadError instanceof Error
+            ? uploadError.message
+            : 'Report upload failed.'
+      setError(message)
+      setRequest({ status: 'error', data: null, error: message })
+    } finally {
+      setProcessing(false)
     }
   }
+
+  const loadSample = async () => {
+    setError('')
+    setUploadedReport(null)
+    setRequest({ status: 'loading', data: null, error: null })
+    setProcessing(true)
+    try {
+      const data = await withRetry(() => demoApi.loadReport(simulateError), 1)
+      setRequest({ status: 'success', data, error: null })
+      setSampleLoaded(true)
+      setFile(null)
+      setProcessing(false)
+      setSimulateError(false)
+    } catch (requestError) {
+      setRequest({
+        status: 'error',
+        data: null,
+        error: requestError instanceof Error ? requestError.message : 'The sample report could not be loaded.',
+      })
+      setProcessing(false)
+    }
+  }
+
   const addRow = () => setReviewRows(rows => [...rows, { id: `manual-${Date.now()}`, name: '', value: '', unit: '', referenceRange: '' }])
   const updateRow = (id: string, field: keyof EditableLabValue, value: string) => setReviewRows(rows => rows.map(row => row.id === id ? { ...row, [field]: value } : row))
   const removeRow = (id: string) => setReviewRows(rows => rows.filter(row => row.id !== id))
   const openReviewedResults = () => {
     const hasValue = reviewRows.some(row => row.name.trim() && row.value.trim())
-    if (!hasValue) { setError('Add at least one parameter name and value before reviewing.'); return }
+    if (!hasValue) {
+      setError('Add at least one parameter name and value before reviewing.')
+      return
+    }
     window.sessionStorage.setItem('healthdecode-review-rows', JSON.stringify(reviewRows))
     navigate('/reports/demo-results')
   }
-  return <AppShell><PageIntro eyebrow="Analyze a report" title="Bring the report into focus." copy="Upload a file or enter values manually, then review the extracted table before opening plain-language explanations." actions={<DemoPill>Local demo flow</DemoPill>} /><Card className="mb-6 p-2"><div className="grid grid-cols-2 gap-2"><button onClick={() => setMode('upload')} className={`rounded-xl px-4 py-3 text-sm font-bold transition ${mode === 'upload' ? 'bg-cobalt text-white' : 'text-slate-500 hover:bg-slate-50'}`} aria-pressed={mode === 'upload'}><CloudUpload className="mr-2 inline h-4 w-4" />Upload report</button><button onClick={() => setMode('manual')} className={`rounded-xl px-4 py-3 text-sm font-bold transition ${mode === 'manual' ? 'bg-cobalt text-white' : 'text-slate-500 hover:bg-slate-50'}`} aria-pressed={mode === 'manual'}><ClipboardList className="mr-2 inline h-4 w-4" />Enter values manually</button></div></Card><div className="grid gap-6 xl:grid-cols-[1.25fr_0.75fr]"><Card className="p-5 sm:p-8">{mode === 'upload' && <><div onDragOver={e => { e.preventDefault(); setDragActive(true) }} onDragLeave={() => setDragActive(false)} onDrop={e => { e.preventDefault(); setDragActive(false); handleFile(e.dataTransfer.files[0]) }} className={`rounded-[22px] border-2 border-dashed p-7 text-center transition sm:p-12 ${dragActive ? 'border-cobalt bg-cobalt/[0.05]' : 'border-slate-200 bg-slate-50/70'}`}><span className="mx-auto flex h-14 w-14 items-center justify-center rounded-2xl bg-white text-cobalt shadow-sm"><CloudUpload className="h-7 w-7" /></span><h3 className="mt-5 text-lg font-extrabold tracking-[-0.03em] text-navy">Drop your report here</h3><p className="mx-auto mt-2 max-w-sm text-sm leading-6 text-slate-500">PDF, JPG, or PNG up to 10 MB. Your personal file is not sent anywhere in this demo.</p><input ref={inputRef} type="file" accept=".pdf,.jpg,.jpeg,.png" className="hidden" onChange={e => handleFile(e.target.files?.[0])} /><div className="mt-6 flex flex-wrap justify-center gap-3"><button onClick={() => inputRef.current?.click()} className="action-button button-primary"><UploadCloud className="h-4 w-4" />Browse files</button><button onClick={loadSample} className="action-button button-secondary">Use sample report</button></div><p className="mt-5 flex items-center justify-center gap-1.5 text-[10px] font-semibold uppercase tracking-[0.14em] text-slate-400"><LockKeyhole className="h-3 w-3" />Prototype upload only</p></div>{file && <div className="mt-5 flex items-center justify-between rounded-2xl border border-slate-200 bg-white p-3"><div className="flex min-w-0 items-center gap-3"><span className="flex h-9 w-9 items-center justify-center rounded-xl bg-cobalt/10 text-cobalt"><Paperclip className="h-4 w-4" /></span><div className="min-w-0"><p className="truncate text-sm font-bold text-navy">{file.name}</p><p className="mt-1 text-xs text-slate-400">{(file.size / 1024 / 1024).toFixed(2)} MB · {processing ? 'Checking file…' : 'Ready for review'}</p></div></div><button onClick={() => setFile(null)} className="rounded-lg p-2 text-slate-400 hover:bg-slate-50 hover:text-red-500" aria-label="Remove file"><X className="h-4 w-4" /></button></div>}</>}{mode === 'manual' && <div className="rounded-2xl bg-cobalt/[0.05] p-4"><p className="text-sm font-bold text-navy">Manual entry mode</p><p className="mt-1 text-xs leading-5 text-slate-500">Use the fields below when you want to review values without uploading a file.</p></div>}{processing && <div className="mt-5 space-y-3"><Skeleton className="h-4 w-2/3"/><Skeleton className="h-12 w-full"/><Skeleton className="h-12 w-full"/></div>}{request.status === 'error' && <div className="mt-5"><RetryState message={request.error} onRetry={() => { setSimulateError(false); void loadSample() }} /></div>}{(mode === 'manual' || file || sampleLoaded) && !processing && request.status !== 'error' && <div className="mt-6"><LabValueReviewTable rows={reviewRows} onChange={updateRow} onRemove={removeRow} onAdd={addRow}/><div className="mt-4 flex flex-wrap items-center justify-between gap-3"><p className="text-xs text-slate-500">Values remain local until a future backend is connected.</p><ActionButton onClick={openReviewedResults}>Review explanations <ArrowRight className="h-4 w-4"/></ActionButton></div></div>}</Card><div className="space-y-5"><FamilyProfileSelector value={familyProfile} onChange={setFamilyProfile}/><PrivacyScrubPreview enabled={privacyScrub} onChange={setPrivacyScrub}/><PrivacyNotice/><Card className="p-5"><div className="flex items-center gap-2"><span className="flex h-8 w-8 items-center justify-center rounded-xl bg-teal/10 text-teal"><FileCheck2 className="h-4 w-4" /></span><h3 className="text-sm font-bold text-navy">What happens next?</h3></div><div className="mt-5 grid gap-4">{['Choose upload or manual entry', 'Review names, values, units, and ranges', 'Open explanations and doctor prompts'].map((item, index) => <div key={item} className="flex gap-3"><span className="data-number text-xs font-bold text-cobalt">0{index + 1}</span><p className="text-xs leading-5 text-slate-500">{item}</p></div>)}</div></Card><Card className="p-5"><p className="eyebrow">Testing states</p><p className="mt-3 text-xs leading-5 text-slate-500">The retryable error state is wired through the local demo API seam for frontend testing.</p><button onClick={() => { setSimulateError(true); void loadSample() }} className="mt-4 text-xs font-bold text-cobalt hover:text-navy">Simulate a retryable error</button></Card></div></div></AppShell>
+
+  return <AppShell><PageIntro eyebrow="Analyze a report" title="Bring the report into focus." copy="Upload a file or enter values manually, then review the extracted table before opening plain-language explanations." actions={<DemoPill>Local demo flow</DemoPill>} /><Card className="mb-6 p-2"><div className="grid grid-cols-2 gap-2"><button onClick={() => setMode('upload')} className={`rounded-xl px-4 py-3 text-sm font-bold transition ${mode === 'upload' ? 'bg-cobalt text-white' : 'text-slate-500 hover:bg-slate-50'}`} aria-pressed={mode === 'upload'}><CloudUpload className="mr-2 inline h-4 w-4" />Upload report</button><button onClick={() => setMode('manual')} className={`rounded-xl px-4 py-3 text-sm font-bold transition ${mode === 'manual' ? 'bg-cobalt text-white' : 'text-slate-500 hover:bg-slate-50'}`} aria-pressed={mode === 'manual'}><ClipboardList className="mr-2 inline h-4 w-4" />Enter values manually</button></div></Card><div className="grid gap-6 xl:grid-cols-[1.25fr_0.75fr]"><Card className="p-5 sm:p-8">{mode === 'upload' && <><div onDragOver={e => { e.preventDefault(); setDragActive(true) }} onDragLeave={() => setDragActive(false)} onDrop={e => { e.preventDefault(); setDragActive(false); void handleFile(e.dataTransfer.files[0]) }} className={`rounded-[22px] border-2 border-dashed p-7 text-center transition sm:p-12 ${dragActive ? 'border-cobalt bg-cobalt/[0.05]' : 'border-slate-200 bg-slate-50/70'}`}><span className="mx-auto flex h-14 w-14 items-center justify-center rounded-2xl bg-white text-cobalt shadow-sm"><CloudUpload className="h-7 w-7" /></span><h3 className="mt-5 text-lg font-extrabold tracking-[-0.03em] text-navy">Drop your report here</h3><p className="mx-auto mt-2 max-w-sm text-sm leading-6 text-slate-500">PDF, JPG, or PNG up to 10 MB. Files are sent to your configured Flask backend when available.</p><input ref={inputRef} type="file" accept=".pdf,.jpg,.jpeg,.png" className="hidden" onChange={e => void handleFile(e.target.files?.[0])} /><div className="mt-6 flex flex-wrap justify-center gap-3"><button onClick={() => inputRef.current?.click()} className="action-button button-primary"><UploadCloud className="h-4 w-4" />Browse files</button><button onClick={() => void loadSample()} className="action-button button-secondary">Use sample report</button></div><p className="mt-5 flex items-center justify-center gap-1.5 text-[10px] font-semibold uppercase tracking-[0.14em] text-slate-400"><LockKeyhole className="h-3 w-3" />Connected upload handler</p></div>{file && <div className="mt-5 flex items-center justify-between rounded-2xl border border-slate-200 bg-white p-3"><div className="flex min-w-0 items-center gap-3"><span className="flex h-9 w-9 items-center justify-center rounded-xl bg-cobalt/10 text-cobalt"><Paperclip className="h-4 w-4" /></span><div className="min-w-0"><p className="truncate text-sm font-bold text-navy">{file.name}</p><p className="mt-1 text-xs text-slate-400">{(file.size / 1024 / 1024).toFixed(2)} MB · {processing ? 'Uploading to backend…' : 'Ready for review'}</p></div></div><button onClick={() => { setFile(null); setUploadedReport(null) }} className="rounded-lg p-2 text-slate-400 hover:bg-slate-50 hover:text-red-500" aria-label="Remove file"><X className="h-4 w-4" /></button></div>}{error && <p className="mt-3 flex items-center gap-2 text-xs font-semibold text-red-600"><CircleAlert className="h-4 w-4 shrink-0" /><span>{error}</span></p>}{uploadedReport && !error && <div className="mt-3 rounded-2xl border border-emerald-200 bg-emerald-50/70 px-4 py-3 text-xs text-emerald-900"><p className="font-bold">Uploaded to Flask backend</p><p className="mt-0.5">{file?.name ?? 'Report'} · ID: <span className="font-mono">{uploadedReport.id}</span></p></div>}</>}{mode === 'manual' && <div className="rounded-2xl bg-cobalt/[0.05] p-4"><p className="text-sm font-bold text-navy">Manual entry mode</p><p className="mt-1 text-xs leading-5 text-slate-500">Use the fields below when you want to review values without uploading a file.</p></div>}{processing && <div className="mt-5 space-y-3"><Skeleton className="h-4 w-2/3"/><Skeleton className="h-12 w-full"/><Skeleton className="h-12 w-full"/></div>}{request.status === 'error' && <div className="mt-5"><RetryState message={request.error} onRetry={() => { setSimulateError(false); void loadSample() }} /></div>}{(mode === 'manual' || file || sampleLoaded) && !processing && request.status !== 'error' && <div className="mt-6"><LabValueReviewTable rows={reviewRows} onChange={updateRow} onRemove={removeRow} onAdd={addRow}/><div className="mt-4 flex flex-wrap items-center justify-between gap-3"><p className="text-xs text-slate-500">Values remain local until a future backend is connected.</p><ActionButton onClick={openReviewedResults}>Review explanations <ArrowRight className="h-4 w-4"/></ActionButton></div></div>}</Card><div className="space-y-5"><FamilyProfileSelector value={familyProfile} onChange={setFamilyProfile}/><PrivacyScrubPreview enabled={privacyScrub} onChange={setPrivacyScrub}/><PrivacyNotice/><Card className="p-5"><div className="flex items-center gap-2"><span className="flex h-8 w-8 items-center justify-center rounded-xl bg-teal/10 text-teal"><FileCheck2 className="h-4 w-4" /></span><h3 className="text-sm font-bold text-navy">What happens next?</h3></div><div className="mt-5 grid gap-4">{['Choose upload or manual entry', 'Review names, values, units, and ranges', 'Open explanations and doctor prompts'].map((item, index) => <div key={item} className="flex gap-3"><span className="data-number text-xs font-bold text-cobalt">0{index + 1}</span><p className="text-xs leading-5 text-slate-500">{item}</p></div>)}</div></Card><Card className="p-5"><p className="eyebrow">Testing states</p><p className="mt-3 text-xs leading-5 text-slate-500">The retryable error state is wired through the local demo API seam for frontend testing.</p><button onClick={() => { setSimulateError(true); void loadSample() }} className="mt-4 text-xs font-bold text-cobalt hover:text-navy">Simulate a retryable error</button></Card></div></div></AppShell>
 }
+
 function ReportResultsPage() {
   const [query, setQuery] = useState('')
   const [filter, setFilter] = useState('All statuses')
