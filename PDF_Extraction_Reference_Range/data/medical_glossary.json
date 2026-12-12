@@ -1,0 +1,159 @@
+{
+  "_disclaimer": "Educational information only. This glossary does not diagnose medical conditions or recommend treatments. Always consult a qualified healthcare professional to interpret laboratory results.",
+  "tests": {
+    "hemoglobin": {
+      "display_name": "Hemoglobin",
+      "aliases": ["hb", "hgb", "haemoglobin", "hemoglobin"],
+      "simple_explanation": "Hemoglobin is a protein in red blood cells that carries oxygen from your lungs to the rest of your body.",
+      "low_note": "A lower value means red blood cells may be carrying less oxygen than usual. A doctor can evaluate common nutritional or blood-related factors.",
+      "high_note": "A higher value means there is more hemoglobin in the blood than the typical range, which a doctor can interpret alongside hydration and other blood counts."
+    },
+    "wbc count": {
+      "display_name": "WBC Count",
+      "aliases": ["wbc", "wbc count", "white blood cell count", "total leukocyte count", "tlc"],
+      "simple_explanation": "White blood cells (WBCs) are part of your immune system and help your body fight infections and inflammation.",
+      "low_note": "A lower WBC count may mean fewer immune cells are circulating at the moment, which a doctor interprets with your symptoms and medical history.",
+      "high_note": "A higher WBC count often means the immune system is actively responding to something such as an infection or physical stress."
+    },
+    "rbc count": {
+      "display_name": "RBC Count",
+      "aliases": ["rbc", "rbc count", "red blood cell count", "total rbc"],
+      "simple_explanation": "Red blood cells (RBCs) carry oxygen throughout your body and remove carbon dioxide.",
+      "low_note": "A lower RBC count can reduce oxygen delivery and is reviewed by a doctor together with hemoglobin and iron levels.",
+      "high_note": "A higher RBC count means more red blood cells than usual, which a doctor evaluates based on hydration, altitude, and overall health."
+    },
+    "platelet count": {
+      "display_name": "Platelet Count",
+      "aliases": ["platelet", "platelet count", "platelets", "plt"],
+      "simple_explanation": "Platelets are tiny blood cell fragments that help your blood clot and stop bleeding when you get a cut.",
+      "low_note": "A lower platelet count can make clotting slower, so a doctor may check for temporary or underlying causes.",
+      "high_note": "A higher platelet count means more clotting cells are present, which a doctor interprets in context of inflammation or other blood results."
+    },
+    "hematocrit": {
+      "display_name": "Hematocrit",
+      "aliases": ["hematocrit", "hct", "pcv", "packed cell volume"],
+      "simple_explanation": "Hematocrit measures the percentage of your blood volume that is made up of red blood cells.",
+      "low_note": "A lower percentage means fewer red blood cells relative to blood fluid.",
+      "high_note": "A higher percentage can happen when red blood cells are concentrated, such as during dehydration."
+    },
+    "fasting blood glucose": {
+      "display_name": "Fasting Blood Glucose",
+      "aliases": ["fasting blood glucose", "fbg", "fbs", "fasting blood sugar", "glucose fasting", "blood glucose fasting"],
+      "simple_explanation": "Fasting blood glucose measures the amount of sugar (glucose) in your blood after not eating for at least 8 hours. Glucose is your body's main source of energy.",
+      "low_note": "A lower blood sugar reading can happen after prolonged fasting or other metabolic factors and should be discussed with a doctor.",
+      "high_note": "A higher fasting blood sugar means more glucose is staying in the bloodstream than usual, which a doctor may follow up with repeat testing or HbA1c."
+    },
+    "hba1c": {
+      "display_name": "HbA1c",
+      "aliases": ["hba1c", "a1c", "glycated hemoglobin", "glycosylated hemoglobin"],
+      "simple_explanation": "HbA1c shows your average blood sugar level over the past 2 to 3 months by measuring how much sugar is attached to hemoglobin.",
+      "low_note": "A lower HbA1c reflects lower average blood sugar levels over recent months.",
+      "high_note": "A higher HbA1c indicates higher average blood sugar over the past few months, which a doctor uses to guide lifestyle or medical follow-up."
+    },
+    "total cholesterol": {
+      "display_name": "Total Cholesterol",
+      "aliases": ["total cholesterol", "cholesterol total", "serum cholesterol", "cholesterol"],
+      "simple_explanation": "Total cholesterol measures the overall amount of cholesterol (a waxy, fat-like substance) in your blood. Your body needs some cholesterol to build cells, but too much can build up in blood vessels.",
+      "low_note": "Lower total cholesterol is generally common, though very low values can be reviewed by a doctor.",
+      "high_note": "Higher total cholesterol may prompt a doctor to look closely at LDL, HDL, and triglycerides as part of heart health."
+    },
+    "ldl cholesterol": {
+      "display_name": "LDL Cholesterol",
+      "aliases": ["ldl", "ldl cholesterol", "ldl-c", "low density lipoprotein"],
+      "simple_explanation": "LDL is often called 'bad' cholesterol because excess amounts can stick to the walls of blood vessels.",
+      "low_note": "Lower LDL levels are generally favorable for blood vessel health.",
+      "high_note": "Higher LDL levels mean more cholesterol is circulating that could build up in arteries over time, which a doctor evaluates alongside your overall risk."
+    },
+    "hdl cholesterol": {
+      "display_name": "HDL Cholesterol",
+      "aliases": ["hdl", "hdl cholesterol", "hdl-c", "high density lipoprotein"],
+      "simple_explanation": "HDL is often called 'good' cholesterol because it helps carry extra cholesterol away from your blood vessels back to the liver.",
+      "low_note": "Lower HDL means less 'cleanup' cholesterol is available, which a doctor may discuss with lifestyle habits.",
+      "high_note": "Higher HDL levels are generally associated with better cholesterol clearance."
+    },
+    "triglycerides": {
+      "display_name": "Triglycerides",
+      "aliases": ["triglycerides", "tg", "serum triglycerides"],
+      "simple_explanation": "Triglycerides are a type of fat in your blood that your body uses for energy between meals.",
+      "low_note": "Lower triglyceride levels are usually not a concern unless accompanied by other symptoms.",
+      "high_note": "Higher triglyceride levels mean extra fat is circulating in the blood, often influenced by diet, fasting status, or metabolism."
+    },
+    "serum creatinine": {
+      "display_name": "Serum Creatinine",
+      "aliases": ["serum creatinine", "creatinine", "s. creatinine"],
+      "simple_explanation": "Creatinine is a normal waste product made by your muscles and filtered out of your blood by your kidneys. It helps check how well your kidneys are filtering.",
+      "low_note": "A slightly lower creatinine value can simply reflect lower muscle mass and is usually reviewed in context.",
+      "high_note": "A higher creatinine value can mean the kidneys are filtering more slowly than usual, or may be influenced by hydration and muscle activity."
+    },
+    "blood urea nitrogen": {
+      "display_name": "Blood Urea Nitrogen (BUN)",
+      "aliases": ["bun", "blood urea nitrogen", "urea", "serum urea"],
+      "simple_explanation": "BUN measures urea nitrogen, a waste product formed when your body breaks down protein and cleared by your kidneys.",
+      "low_note": "Lower BUN can occur with low protein intake or normal hydration variations.",
+      "high_note": "Higher BUN can be seen when kidneys filter more slowly, during dehydration, or after high protein intake."
+    },
+    "tsh": {
+      "display_name": "TSH (Thyroid Stimulating Hormone)",
+      "aliases": ["tsh", "thyroid stimulating hormone", "s. tsh"],
+      "simple_explanation": "TSH is a messenger hormone from the brain's pituitary gland that tells your thyroid gland how much thyroid hormone to make. The thyroid controls your body's energy and metabolism.",
+      "low_note": "A lower TSH means the pituitary gland is signaling the thyroid to slow down, which a doctor checks alongside T3 and T4.",
+      "high_note": "A higher TSH means the pituitary gland is asking the thyroid to work harder, which a doctor evaluates with T3 and T4 tests."
+    },
+    "alt": {
+      "display_name": "ALT (SGPT)",
+      "aliases": ["alt", "sgpt", "alanine aminotransferase", "alt (sgpt)"],
+      "simple_explanation": "ALT is an enzyme found mostly in the liver. Doctors check it to see how healthy your liver cells are.",
+      "low_note": "Lower ALT values are generally normal.",
+      "high_note": "Higher ALT values can indicate that liver cells are stressed or irritated, which a doctor evaluates with other liver tests."
+    },
+    "ast": {
+      "display_name": "AST (SGOT)",
+      "aliases": ["ast", "sgot", "aspartate aminotransferase", "ast (sgot)"],
+      "simple_explanation": "AST is an enzyme found in the liver, heart, and muscles. It is often checked alongside ALT to assess liver and muscle health.",
+      "low_note": "Lower AST values are generally normal.",
+      "high_note": "Higher AST values may reflect liver or muscle stress and are interpreted by a doctor together with ALT."
+    },
+    "total bilirubin": {
+      "display_name": "Total Bilirubin",
+      "aliases": ["total bilirubin", "bilirubin total", "bilirubin"],
+      "simple_explanation": "Bilirubin is a yellow pigment formed when old red blood cells break down; the liver processes and clears it.",
+      "low_note": "Lower bilirubin levels are generally not a concern.",
+      "high_note": "Higher bilirubin levels mean more pigment is in the blood than usual, which a doctor checks alongside liver enzymes."
+    },
+    "vitamin d": {
+      "display_name": "Vitamin D",
+      "aliases": ["vitamin d", "25-oh vitamin d", "vit d", "25-hydroxy vitamin d"],
+      "simple_explanation": "Vitamin D helps your body absorb calcium and supports strong bones, muscles, and immune function.",
+      "low_note": "Low Vitamin D is very common, especially with limited sunlight exposure, and a doctor can advise on safe ways to improve it.",
+      "high_note": "High Vitamin D usually happens from taking high-dose supplements and should be reviewed with a doctor."
+    },
+    "vitamin b12": {
+      "display_name": "Vitamin B12",
+      "aliases": ["vitamin b12", "vit b12", "b12", "cobalamin"],
+      "simple_explanation": "Vitamin B12 helps your body make red blood cells and keeps your nerves and brain functioning properly.",
+      "low_note": "Low Vitamin B12 can affect energy and red blood cell production, and a doctor can discuss dietary or supplement options.",
+      "high_note": "High Vitamin B12 is often related to recent supplements or multivitamins and can be reviewed by a doctor."
+    },
+    "sodium": {
+      "display_name": "Sodium",
+      "aliases": ["sodium", "na", "na+", "serum sodium"],
+      "simple_explanation": "Sodium is an electrolyte (mineral) that helps balance fluids in your body and supports nerve and muscle signals.",
+      "low_note": "Lower sodium means blood fluids and salt balance may be shifted, which a doctor interprets with hydration status.",
+      "high_note": "Higher sodium can happen when the body has less water relative to salt, such as with dehydration."
+    },
+    "potassium": {
+      "display_name": "Potassium",
+      "aliases": ["potassium", "k", "k+", "serum potassium"],
+      "simple_explanation": "Potassium is an essential mineral (electrolyte) that helps your heart, muscles, and nerves work smoothly.",
+      "low_note": "Lower potassium levels can affect muscle and nerve function and should be reviewed by a doctor.",
+      "high_note": "Higher potassium levels should be reviewed promptly by a doctor (and sometimes rechecked to rule out sample handling effects)."
+    },
+    "calcium": {
+      "display_name": "Calcium",
+      "aliases": ["calcium", "ca", "serum calcium"],
+      "simple_explanation": "Calcium is a mineral important for strong bones and teeth, as well as muscle movement and nerve signaling.",
+      "low_note": "Lower calcium levels are often checked alongside Vitamin D and protein levels.",
+      "high_note": "Higher calcium levels are reviewed by a doctor together with Vitamin D and parathyroid function."
+    }
+  }
+}
