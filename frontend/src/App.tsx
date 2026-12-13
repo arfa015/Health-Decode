@@ -49,6 +49,47 @@ import { AppShell, ActionButton, Card, DemoPill, Disclaimer, EmptyState, Expanda
 import { demoAnswers, faqs, getDemoUser, getLabStatus, glossaryEntries, labResults, numericLabValue, relationshipNodes, trendData, type DemoUser, type EditableLabValue, type LabResult, type FamilyProfile, type LabLanguage } from './data/sampleData'
 import { healthDecodeAuthApi, healthDecodeApi, ApiError, demoApi, demoAuth, withRetry, type AsyncState, type ReportSummary } from './lib/api'
 
+type ExtractedLabItem = {
+  name?: string | null
+  value?: string | number | null
+  unit?: string | null
+  ref_low?: string | number | null
+  ref_high?: string | number | null
+}
+
+function formatRefLowHigh(
+  refLow?: string | number | null,
+  refHigh?: string | number | null
+): string {
+  const hasLow =
+    refLow !== undefined && refLow !== null && String(refLow).trim() !== ''
+  const hasHigh =
+    refHigh !== undefined && refHigh !== null && String(refHigh).trim() !== ''
+
+  if (hasLow && hasHigh) {
+    return `${String(refLow).trim()}–${String(refHigh).trim()}`
+  }
+  if (hasLow) {
+    return `>= ${String(refLow).trim()}`
+  }
+  if (hasHigh) {
+    return `<= ${String(refHigh).trim()}`
+  }
+  return ''
+}
+
+function mapExtractedItemsToReviewRows(
+  items: ExtractedLabItem[]
+): EditableLabValue[] {
+  return items.map((item, idx) => ({
+    id: `extracted-${Date.now()}-${idx}`,
+    name: item.name != null ? String(item.name) : '',
+    value: item.value != null ? String(item.value) : '',
+    unit: item.unit != null ? String(item.unit) : '',
+    referenceRange: formatRefLowHigh(item.ref_low, item.ref_high),
+  }))
+}
+
 function editableToResult(row: EditableLabValue): LabResult {
   const range = row.referenceRange.trim() || 'Not listed'
   const numeric = numericLabValue(row.value) ?? 0
@@ -301,6 +342,33 @@ function AnalyzePage() {
       const summary = await healthDecodeApi.uploadReport(nextFile)
       setUploadedReport(summary)
       setRequest({ status: 'success', data: summary, error: null })
+
+      try {
+        const formData = new FormData()
+        formData.append('file', nextFile)
+        const extractBase = String(
+          import.meta.env.VITE_API_BASE_URL ?? 'http://127.0.0.1:5000'
+        )
+          .trim()
+          .replace(/\/+$/, '')
+          .replace(/\/api$/, '')
+        const token = window.localStorage.getItem('healthdecode_access_token')
+        const extractRes = await fetch(`${extractBase}/api/reports/extract`, {
+          method: 'POST',
+          headers: token ? { Authorization: `Bearer ${token}` } : undefined,
+          body: formData,
+        })
+        if (extractRes.ok) {
+          const extracted = (await extractRes.json()) as {
+            items?: ExtractedLabItem[]
+          }
+          if (Array.isArray(extracted.items) && extracted.items.length > 0) {
+            setReviewRows(mapExtractedItemsToReviewRows(extracted.items))
+          }
+        }
+      } catch {
+        // Keep existing reviewRows if extract call is unavailable
+      }
     } catch (uploadError) {
       const message =
         uploadError instanceof ApiError
