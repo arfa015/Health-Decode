@@ -1,0 +1,19 @@
+{
+  "routes": [
+    { "path": "/", "title": "HealthDecode home" },
+    { "path": "/features", "title": "HealthDecode features" },
+    { "path": "/how-it-works", "title": "How HealthDecode works" },
+    { "path": "/about", "title": "About HealthDecode" },
+    { "path": "/login", "title": "Log in to HealthDecode" },
+    { "path": "/register", "title": "Create a HealthDecode account" },
+    { "path": "/dashboard", "title": "HealthDecode dashboard" },
+    { "path": "/analyze", "title": "Analyze a report" },
+    { "path": "/reports", "title": "My reports" },
+    { "path": "/reports/demo-results", "title": "Report results" },
+    { "path": "/trends", "title": "Health trends" },
+    { "path": "/connect-the-dots", "title": "Connect the dots" },
+    { "path": "/glossary", "title": "Medical glossary" },
+    { "path": "/ask", "title": "Ask HealthDecode" },
+    { "path": "/settings", "title": "Settings and privacy" }
+  ]
+}
