@@ -287,7 +287,125 @@ function Explanation({ label, text }: { label: string; text: ReactNode }) { retu
 function ReportsPage() {
   const user = activeDemoUser()
   const [familyProfile, setFamilyProfile] = useState<FamilyProfile>('Self')
-  return <AppShell><PageIntro eyebrow="My reports" title="Keep the story together." copy="This prototype uses sample report history so you can see how a future report library might feel." actions={<ActionButton to="/analyze"><Plus className="h-4 w-4"/>Analyze new report</ActionButton>} /><PrivacyNotice/><div className="mt-5 max-w-xs"><FamilyProfileSelector value={familyProfile} onChange={setFamilyProfile}/></div><div className="mt-6 grid gap-4">{user.reportHistory.map((report, index) => <Card key={report.id} className="p-5"><div className="flex flex-col gap-5 sm:flex-row sm:items-center sm:justify-between"><div className="flex items-center gap-4"><span className="flex h-12 w-12 items-center justify-center rounded-2xl bg-cobalt/10 text-cobalt"><FileText className="h-5 w-5"/></span><div><div className="flex flex-wrap items-center gap-2"><h3 className="text-base font-extrabold tracking-[-0.03em] text-navy">{report.label}</h3>{index === 0 && <DemoPill>Latest</DemoPill>}</div><p className="mt-1 text-xs text-slate-500">{report.meta}</p></div></div><div className="flex flex-wrap items-center gap-3"><div className="rounded-xl bg-slate-50 px-3 py-2 text-xs font-semibold text-slate-500"><span className="font-bold text-navy">03</span> within range</div><Link to={index === 0 ? '/reports/demo-results' : '/trends'} className="action-button button-secondary !px-3 !py-2 text-xs">{index === 0 ? 'View results' : 'Compare report'} <ArrowRight className="h-3.5 w-3.5"/></Link></div></div></Card>)}</div><div className="mt-6"><EmptyState icon={CloudUpload} title="Future uploads will appear here" copy="The prototype stops at the local file-selection experience. A Flask backend can add secure parsing and persistence later."/></div></AppShell>
+  const [reports, setReports] = useState<ReportSummary[]>([])
+  const [loading, setLoading] = useState(true)
+  const [error, setError] = useState('')
+  const [isDemoFallback, setIsDemoFallback] = useState(false)
+
+  const loadReports = async () => {
+    setLoading(true)
+    setError('')
+    const hasToken = Boolean(window.localStorage.getItem('healthdecode_access_token'))
+    if (!hasToken) {
+      setReports(
+        user.reportHistory.map((item, idx) => ({
+          id: idx === 0 ? 'demo-results' : item.id,
+          name: item.label,
+          date: item.meta,
+          parameters: 4,
+        }))
+      )
+      setIsDemoFallback(true)
+      setLoading(false)
+      return
+    }
+
+    try {
+      const res = await healthDecodeApi.listReports({ page: 1, limit: 20 })
+      setReports(res.reports)
+      setIsDemoFallback(false)
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : 'Could not load saved reports from the server.')
+    } finally {
+      setLoading(false)
+    }
+  }
+
+  useEffect(() => {
+    void loadReports()
+  }, [])
+
+  return (
+    <AppShell>
+      <PageIntro
+        eyebrow="My reports"
+        title="Keep the story together."
+        copy="View saved laboratory reports from your account or upload a new report to analyze."
+        actions={
+          <ActionButton to="/analyze">
+            <Plus className="h-4 w-4" />
+            Analyze new report
+          </ActionButton>
+        }
+      />
+      <PrivacyNotice />
+      <div className="mt-5 max-w-xs">
+        <FamilyProfileSelector value={familyProfile} onChange={setFamilyProfile} />
+      </div>
+
+      {loading && (
+        <div className="mt-6 space-y-3">
+          <Skeleton className="h-20 w-full" />
+          <Skeleton className="h-20 w-full" />
+        </div>
+      )}
+
+      {!loading && error && (
+        <div className="mt-6">
+          <RetryState message={error} onRetry={() => void loadReports()} />
+        </div>
+      )}
+
+      {!loading && !error && reports.length > 0 && (
+        <div className="mt-6 grid gap-4">
+          {reports.map((report, index) => {
+            const targetPath =
+              isDemoFallback && index === 0
+                ? '/reports/demo-results'
+                : `/reports/${encodeURIComponent(report.id)}`
+            return (
+              <Card key={report.id} className="p-5">
+                <div className="flex flex-col gap-5 sm:flex-row sm:items-center sm:justify-between">
+                  <div className="flex items-center gap-4">
+                    <span className="flex h-12 w-12 items-center justify-center rounded-2xl bg-cobalt/10 text-cobalt">
+                      <FileText className="h-5 w-5" />
+                    </span>
+                    <div>
+                      <div className="flex flex-wrap items-center gap-2">
+                        <h3 className="text-base font-extrabold tracking-[-0.03em] text-navy">
+                          {report.name}
+                        </h3>
+                        {index === 0 && <DemoPill>{isDemoFallback ? 'Demo' : 'Latest'}</DemoPill>}
+                      </div>
+                      <p className="mt-1 text-xs text-slate-500">
+                        {report.date} · {report.parameters} parameters
+                      </p>
+                    </div>
+                  </div>
+                  <Link
+                    to={targetPath}
+                    className="action-button button-secondary !px-3 !py-2 text-xs"
+                  >
+                    View results <ArrowRight className="h-3.5 w-3.5" />
+                  </Link>
+                </div>
+              </Card>
+            )
+          })}
+        </div>
+      )}
+
+      {!loading && !error && reports.length === 0 && (
+        <div className="mt-6">
+          <EmptyState
+            icon={CloudUpload}
+            title="No saved reports yet"
+            copy="Upload a PDF, JPG, or PNG report on the Analyze page to store and view it here."
+          />
+        </div>
+      )}
+    </AppShell>
+  )
 }
 
 function TrendChart({ test, compact = false, data = activeDemoUser().trendData }: { test: string; compact?: boolean; data?: typeof trendData }) {
@@ -379,5 +497,6 @@ function ConfirmModal({ title, copy, onClose, onConfirm }: { title: string; copy
 }
 
 export default function App() {
-  return <ThemeProvider><div className="healthdecode-app"><AmbientBackground/><div className="app-content"><BrowserRouter><Routes><Route path="/" element={<LandingPage/>}/><Route path="/features" element={<PublicInfoPage kind="features"/>}/><Route path="/how-it-works" element={<PublicInfoPage kind="how"/>}/><Route path="/about" element={<PublicInfoPage kind="about"/>}/><Route path="/login" element={<AuthPage/>}/><Route path="/register" element={<AuthPage register/>}/><Route path="/dashboard" element={<DashboardPage/>}/><Route path="/analyze" element={<AnalyzePage/>}/><Route path="/reports" element={<ReportsPage/>}/><Route path="/reports/demo-results" element={<ReportResultsPage/>}/><Route path="/trends" element={<TrendsPage/>}/><Route path="/connect-the-dots" element={<ConnectDotsPage/>}/><Route path="/glossary" element={<GlossaryPage/>}/><Route path="/ask" element={<AskPage/>}/><Route path="/settings" element={<SettingsPage/>}/><Route path="*" element={<LandingPage/>}/></Routes></BrowserRouter></div></div></ThemeProvider>
+  return <ThemeProvider><div className="healthdecode-app"><AmbientBackground/><div className="app-content"><BrowserRouter><Routes><Route path="/" element={<LandingPage/>}/><Route path="/features" element={<PublicInfoPage kind="features"/>}/><Route path="/how-it-works" element={<PublicInfoPage kind="how"/>}/><Route path="/about" element={<PublicInfoPage kind="about"/>}/><Route path="/login" element={<AuthPage/>}/><Route path="/register" element={<AuthPage register/>}/><Route path="/dashboard" element={<DashboardPage/>}/><Route path="/analyze" element={<AnalyzePage/>}/><Route path="/reports" element={<ReportsPage/>}/><Route path="/reports/demo-results" element={<ReportResultsPage/>}/>
+<Route path="/reports/:id" element={<ReportResultsPage/>}/><Route path="/trends" element={<TrendsPage/>}/><Route path="/connect-the-dots" element={<ConnectDotsPage/>}/><Route path="/glossary" element={<GlossaryPage/>}/><Route path="/ask" element={<AskPage/>}/><Route path="/settings" element={<SettingsPage/>}/><Route path="*" element={<LandingPage/>}/></Routes></BrowserRouter></div></div></ThemeProvider>
 }
