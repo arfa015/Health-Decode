@@ -47,6 +47,7 @@ export type LabResult = {
   previousValue?: number
   previousDate?: string
   explanationTranslations?: { Kannada: string; Hindi: string }
+  localized?: Partial<Record<'Kannada' | 'Hindi', { name?: string; measures: string; simple: string; purpose: string; interpretation: string; notice?: string }>>
 }
 
 export const labResults: LabResult[] = [
@@ -87,45 +88,6 @@ export const labResults: LabResult[] = [
   },
 ]
 
-export const editableLabValues: EditableLabValue[] = labResults.map(({ id, name, value, unit, range }) => ({ id, name, value, unit, referenceRange: range }))
-
-export const trendData = [
-  { date: 'Jan 12', haemoglobin: 11.2, glucose: 102, platelets: 232000, cholesterol: 190 },
-  { date: 'Mar 08', haemoglobin: 10.9, glucose: 98, platelets: 241000, cholesterol: 184 },
-  { date: 'Jun 21', haemoglobin: 10.5, glucose: 95, platelets: 250000, cholesterol: 178 },
-]
-
-export const reportHistory = [
-  { id: 'jun', label: 'Routine panel · 21 Jun 2024', meta: '5 parameters · Demo data', date: '21 Jun 2024' },
-  { id: 'mar', label: 'Routine panel · 08 Mar 2024', meta: '5 parameters · Demo data', date: '08 Mar 2024' },
-  { id: 'jan', label: 'Routine panel · 12 Jan 2024', meta: '5 parameters · Demo data', date: '12 Jan 2024' },
-]
-
-export type GlossaryEntry = {
-  term: string
-  category: string
-  definition: string
-  simple: string
-  purpose: string
-  related: string[]
-}
-
-export const glossaryEntries: GlossaryEntry[] = [
-  { term: 'Haemoglobin', category: 'Blood count', definition: 'A protein in red blood cells that binds oxygen.', simple: 'It carries oxygen from your lungs to the rest of your body.', purpose: 'Measured to understand oxygen-carrying capacity as part of a blood count.', related: ['RBC', 'MCV', 'MCH'] },
-  { term: 'RBC', category: 'Blood count', definition: 'Red blood cell count.', simple: 'The number of red blood cells in a volume of blood.', purpose: 'Used with haemoglobin and red-cell indices to describe the red blood cell profile.', related: ['Haemoglobin', 'MCV', 'MCH'] },
-  { term: 'WBC', category: 'Blood count', definition: 'White blood cell count.', simple: 'The number of white blood cells in a volume of blood.', purpose: 'Used to review immune-cell levels in a blood sample.', related: ['Platelets'] },
-  { term: 'Platelets', category: 'Blood count', definition: 'Small blood components involved in clot formation.', simple: 'They help your blood form a plug after an injury.', purpose: 'Measured as part of a complete blood count.', related: ['WBC', 'Haemoglobin'] },
-  { term: 'Glucose', category: 'Metabolic', definition: 'A sugar in the blood used as a source of energy.', simple: 'It is one of the main fuels your cells use.', purpose: 'Measured to review blood sugar at a particular time.', related: ['HDL', 'LDL'] },
-  { term: 'Cholesterol', category: 'Metabolic', definition: 'A waxy substance transported in the blood.', simple: 'Your body needs some cholesterol, and the body moves it around in particles called lipoproteins.', purpose: 'Reviewed as part of lipid testing.', related: ['HDL', 'LDL'] },
-  { term: 'Creatinine', category: 'Kidney', definition: 'A waste product produced by normal muscle activity.', simple: 'The kidneys help remove it from the blood.', purpose: 'Used with other information to review kidney function.', related: ['Urea'] },
-  { term: 'Urea', category: 'Kidney', definition: 'A waste product formed when the body breaks down protein.', simple: 'The kidneys help remove it into urine.', purpose: 'Measured as one part of kidney and metabolic testing.', related: ['Creatinine'] },
-  { term: 'TSH', category: 'Hormones', definition: 'Thyroid-stimulating hormone.', simple: 'A signal from the brain that helps regulate thyroid activity.', purpose: 'Used with thyroid hormones to review thyroid function.', related: ['Glucose'] },
-  { term: 'MCV', category: 'Blood count', definition: 'Mean corpuscular volume.', simple: 'The average size of a red blood cell.', purpose: 'Helps describe the red blood cell pattern alongside haemoglobin and MCH.', related: ['Haemoglobin', 'RBC', 'MCH'] },
-  { term: 'MCH', category: 'Blood count', definition: 'Mean corpuscular haemoglobin.', simple: 'The average amount of haemoglobin in a red blood cell.', purpose: 'Helps describe haemoglobin content within red blood cells.', related: ['Haemoglobin', 'RBC', 'MCV'] },
-  { term: 'HDL', category: 'Metabolic', definition: 'High-density lipoprotein.', simple: 'A particle that carries cholesterol through the blood.', purpose: 'Included in a lipid profile with other cholesterol measures.', related: ['LDL', 'Cholesterol'] },
-  { term: 'LDL', category: 'Metabolic', definition: 'Low-density lipoprotein.', simple: 'A particle that carries cholesterol through the blood.', purpose: 'Included in a lipid profile with HDL and total cholesterol.', related: ['HDL', 'Cholesterol'] },
-]
-
 export const relationshipNodes = [
   { id: 'haemoglobin', label: 'Haemoglobin', short: 'Hb', x: 50, y: 18, color: 'blue', description: 'Oxygen-carrying protein in red blood cells.', relationship: 'Acts as the anchor value. RBC, MCV, and MCH add context about how many red cells are present, their size, and their haemoglobin content.' },
   { id: 'rbc', label: 'RBC count', short: 'RBC', x: 20, y: 58, color: 'teal', description: 'The number of red blood cells in a blood sample.', relationship: 'Read with haemoglobin to understand the red-cell picture, rather than as a standalone answer.' },
@@ -133,44 +95,6 @@ export const relationshipNodes = [
   { id: 'mch', label: 'MCH', short: 'MCH', x: 80, y: 58, color: 'violet', description: 'The average amount of haemoglobin in a red blood cell.', relationship: 'Adds haemoglobin-per-cell context to the group and is often read with MCV.' },
 ]
 
-
-export type DemoUser = {
-  id: string
-  name: string
-  role: string
-  email: string
-  labResults: LabResult[]
-  trendData: typeof trendData
-  reportHistory: typeof reportHistory
-}
-
-const raviLabResults: LabResult[] = labResults.map((result, index) => {
-  const values = ['13.1', '88', '198,000', '9,200', '204']
-  const numericValue = numericLabValue(values[index]) ?? result.numericValue
-  const range = result.range
-  return { ...result, value: values[index], numericValue, status: getLabStatus(values[index], range), interpretation: `This demo value is compared with the supplied reference range of ${range}. A clinician considers it alongside symptoms, history, and related results.` }
-})
-
-const raviTrendData = [
-  { date: 'Jan 12', haemoglobin: 12.4, glucose: 91, platelets: 210000, cholesterol: 196 },
-  { date: 'Mar 08', haemoglobin: 12.8, glucose: 89, platelets: 204000, cholesterol: 201 },
-  { date: 'Jun 21', haemoglobin: 13.1, glucose: 88, platelets: 198000, cholesterol: 204 },
-]
-
-const raviReportHistory = [
-  { id: 'ravi-jun', label: 'Wellness panel · 21 Jun 2024', meta: '5 parameters · Demo data', date: '21 Jun 2024' },
-  { id: 'ravi-mar', label: 'Wellness panel · 08 Mar 2024', meta: '5 parameters · Demo data', date: '08 Mar 2024' },
-  { id: 'ravi-jan', label: 'Wellness panel · 12 Jan 2024', meta: '5 parameters · Demo data', date: '12 Jan 2024' },
-]
-
-export const demoUsers: DemoUser[] = [
-  { id: 'ananya', name: 'Ananya Rao', role: 'Health literacy explorer', email: 'ananya@example.com', labResults, trendData, reportHistory },
-  { id: 'ravi', name: 'Ravi Kumar', role: 'Wellness demo profile', email: 'ravi@example.com', labResults: raviLabResults, trendData: raviTrendData, reportHistory: raviReportHistory },
-]
-
-export function getDemoUser(id: string | null | undefined): DemoUser {
-  return demoUsers.find(user => user.id === id) ?? demoUsers[0]
-}
 
 export const doctorQuestions = [
   'Could we review this result with the rest of the report and my health history?',
@@ -180,14 +104,7 @@ export const doctorQuestions = [
 
 export const faqs = [
   { q: 'Is HealthDecode a diagnostic tool?', a: 'No. HealthDecode is an educational interface for understanding terms and the reference ranges supplied by a laboratory report. Clinical decisions belong with a qualified healthcare professional.' },
-  { q: 'Does it store my medical reports?', a: 'This prototype does not upload, parse, or securely store personal medical reports. Its report flow uses demonstration data so you can explore the experience.' },
+  { q: 'Does it store my medical reports?', a: 'Only the test values you review and save are stored in your account. The uploaded file itself is read to find the values and is not kept. You can delete any report, or your whole account, from Settings.' },
   { q: 'Why can reference ranges vary?', a: 'Laboratories can use different methods, equipment, units, and population references. The displayed comparison is always tied to the range supplied by that report.' },
-  { q: 'Can I use this without a report?', a: 'Yes. The glossary and sample report let you explore the interface without adding a personal file.' },
+  { q: 'Can I use this without a report?', a: 'Yes. You can type values in manually, load the sample values, or browse the medical glossary without uploading a file.' },
 ]
-
-export const demoAnswers: Record<string, string> = {
-  'What is haemoglobin?': 'Haemoglobin is a protein in red blood cells. It binds oxygen in the lungs and carries it to the rest of the body. In this demo, the sample report shows 10.5 g/dL against a supplied range of 12–16 g/dL.',
-  'Why is this value marked low?': 'The sample haemoglobin value is marked below range because 10.5 is lower than the supplied reference interval of 12–16 g/dL. A clinician uses symptoms, history, and related results to interpret what it means for you.',
-  'What is the difference between HDL and LDL?': 'HDL and LDL are both particles that transport cholesterol in the blood. They are different measures within a lipid profile, so they are usually read together with total cholesterol and your wider health context.',
-  'What is the relationship between RBC and MCV?': 'RBC counts the number of red blood cells. MCV describes their average size. Reading those values with haemoglobin and MCH gives a fuller description of the red-cell group.',
-}

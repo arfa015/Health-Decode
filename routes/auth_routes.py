@@ -9,6 +9,8 @@ from werkzeug.security import generate_password_hash, check_password_hash
 
 from utils.jwt_helper import create_access_token
 from utils.decorators import token_required
+from utils.responses import ApiError
+from utils.validators import check_password_strength, clean_email, clean_name, require_json
 
 
 bp = Blueprint("auth", __name__, url_prefix="/api/auth")
@@ -63,306 +65,155 @@ def public_user(user):
     }
 
 
-def _get_json():
-    data = request.get_json(silent=True)
-
-    if not isinstance(data, dict):
-        return None
-
-    return data
-
-
-def _valid_email(email):
-    return bool(
-        isinstance(email, str)
-        and re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", email.strip())
-    )
+def _token_response(user, status_code, message):
+    return jsonify({
+        "success": True,
+        "message": message,
+        "token": create_access_token(user),
+        "token_type": "Bearer",
+        "expires_in": current_app.config["JWT_EXPIRES_SECONDS"],
+        "user": public_user(user)
+    }), status_code
 
 
-def _valid_password(password):
-    return (
-        isinstance(password, str)
-        and len(password) >= 8
-        and len(password.encode("utf-8")) <= 256
-    )
+def _require_password(user, password, field="password"):
+    if not isinstance(password, str) or not password:
+        raise ApiError(400, "validation_error", "Password is required.", {"field": field})
+    if not _check_password(user.get("passwordHash"), password):
+        raise ApiError(401, "invalid_credentials", "The password is incorrect.", {"field": field})
 
 
 @bp.post("/register")
 def register():
-    data = _get_json()
-
-    if data is None:
-        return _error("A valid JSON body is required.", 400)
-
-    name = data.get("name", "")
-    email = data.get("email", "")
-    password = data.get("password", "")
-
-    if not isinstance(name, str) or not name.strip():
-        return _error("Name is required.", 400)
-
-    name = name.strip()
-
-    if len(name) > 100:
-        return _error("Name must be 100 characters or fewer.", 400)
-
-    if not _valid_email(email):
-        return _error("Enter a valid email address.", 400)
-
-    email = email.strip().lower()
-
-    if not _valid_password(password):
-        return _error(
-            "Password must be at least 8 characters and no more than 256 bytes.",
-            400
-        )
+    data = require_json()
+    name = clean_name(data.get("name"))
+    email = clean_email(data.get("email"))
+    password = check_password_strength(data.get("password"))
+    confirm = data.get("confirm_password")
+    if confirm not in (None, "") and confirm != password:
+        raise ApiError(400, "validation_error", "Passwords do not match.", {"field": "confirm_password"})
 
     now = _now()
-
     user = {
         "name": name,
         "email": email,
         "passwordHash": _hash_password(password),
-        "role": "patient",
+        "role": "patient",          # never taken from the request (see DATABASE_HANDOFF.md)
         "createdAt": now,
         "updatedAt": now,
         "is_active": True
     }
-
     try:
-        result = _db().users.insert_one(user)
-        user["_id"] = result.inserted_id
+        user["_id"] = _db().users.insert_one(user).inserted_id
     except DuplicateKeyError:
-        return _error("An account with this email already exists.", 409)
+        raise ApiError(409, "email_exists", "An account with this email already exists.", {"field": "email"})
 
-    token = create_access_token(user)
-
-    return jsonify({
-        "success": True,
-        "message": "Registration successful.",
-        "token": token,
-        "user": public_user(user)
-    }), 201
+    return _token_response(user, 201, "Registration successful.")
 
 
 @bp.post("/login")
 def login():
-    data = _get_json()
+    data = require_json()
+    email, password = data.get("email"), data.get("password")
+    if not isinstance(email, str) or not isinstance(password, str) or not email.strip() or not password:
+        raise ApiError(400, "validation_error", "Email and password are required.")
 
-    if data is None:
-        return _error("A valid JSON body is required.", 400)
-
-    email = data.get("email", "")
-    password = data.get("password", "")
-
-    if not isinstance(email, str) or not isinstance(password, str):
-        return _error("Email and password are required.", 400)
-
-    email = email.strip().lower()
-
-    if not email or not password:
-        return _error("Email and password are required.", 400)
-
-    user = _db().users.find_one({"email": email})
-
-    # Existing database records use passwordHash (camelCase).
+    user = _db().users.find_one({"email": email.strip().lower()})
     stored_hash = user.get("passwordHash") if user else None
-
-    password_matches = _check_password(
-        stored_hash or _DUMMY_HASH,
-        password
-    )
-
+    # Always run a hash check so unknown emails take as long as wrong passwords.
+    password_matches = _check_password(stored_hash or _DUMMY_HASH, password)
     if not user or not password_matches:
-        return _error("Invalid email or password.", 401)
-
+        raise ApiError(401, "invalid_credentials", "Invalid email or password.")
     if user.get("is_active", True) is False:
-        return _error("This account is inactive.", 403)
+        raise ApiError(403, "account_inactive", "This account is inactive.")
 
-    token = create_access_token(user)
-
-    return jsonify({
-        "success": True,
-        "message": "Login successful.",
-        "token": token,
-        "user": public_user(user)
-    }), 200
+    return _token_response(user, 200, "Login successful.")
 
 
 @bp.post("/logout")
 @token_required
 def logout():
     payload = g.token_payload
-
     expires_at = payload.get("exp")
-
     if expires_at:
-        expires_at = datetime.fromtimestamp(
-            expires_at,
-            tz=timezone.utc
-        )
-
+        expires_at = datetime.fromtimestamp(expires_at, tz=timezone.utc)
         # Store the token ID so it cannot be used again.
         _db().revoked_tokens.update_one(
             {"jti": payload["jti"]},
-            {
-                "$setOnInsert": {
-                    "jti": payload["jti"],
-                    "user_id": str(g.current_user["_id"]),
-                    "expires_at": expires_at
-                }
-            },
+            {"$setOnInsert": {"jti": payload["jti"], "user_id": str(g.current_user["_id"]),
+                              "expires_at": expires_at}},
             upsert=True
         )
-
-    return jsonify({
-        "success": True,
-        "message": "Logout successful."
-    }), 200
+    return jsonify({"success": True, "message": "Logged out."}), 200
 
 
 @bp.get("/me")
 @token_required
 def get_me():
-    return jsonify({
-        "success": True,
-        "user": public_user(g.current_user)
-    }), 200
+    return jsonify({"success": True, "user": public_user(g.current_user)}), 200
 
 
 @bp.patch("/me")
 @token_required
 def update_me():
-    data = _get_json()
-
-    if data is None:
-        return _error("A valid JSON body is required.", 400)
-
+    data = require_json()
     updates = {}
-
     if "name" in data:
-        name = data["name"]
-
-        if not isinstance(name, str) or not name.strip():
-            return _error("Name cannot be empty.", 400)
-
-        name = name.strip()
-
-        if len(name) > 100:
-            return _error("Name must be 100 characters or fewer.", 400)
-
-        updates["name"] = name
-
+        updates["name"] = clean_name(data["name"])
+    if "email" in data:
+        email = clean_email(data["email"])
+        if email != g.current_user.get("email"):
+            if _db().users.find_one({"email": email, "_id": {"$ne": g.current_user["_id"]}}):
+                raise ApiError(409, "email_exists", "An account with this email already exists.", {"field": "email"})
+            updates["email"] = email
     if not updates:
-        return _error("No valid profile fields were provided.", 400)
+        raise ApiError(400, "validation_error", "Send a new name and/or email.")
 
     updates["updatedAt"] = _now()
-
-    _db().users.update_one(
-        {"_id": g.current_user["_id"]},
-        {"$set": updates}
-    )
-
-    updated_user = _db().users.find_one({
-        "_id": g.current_user["_id"]
-    })
-
-    return jsonify({
-        "success": True,
-        "message": "Profile updated successfully.",
-        "user": public_user(updated_user)
-    }), 200
+    try:
+        _db().users.update_one({"_id": g.current_user["_id"]}, {"$set": updates})
+    except DuplicateKeyError:
+        raise ApiError(409, "email_exists", "An account with this email already exists.", {"field": "email"})
+    updated_user = _db().users.find_one({"_id": g.current_user["_id"]})
+    return jsonify({"success": True, "message": "Profile updated.", "user": public_user(updated_user)}), 200
 
 
 @bp.post("/change-password")
 @token_required
 def change_password():
-    data = _get_json()
-
-    if data is None:
-        return _error("A valid JSON body is required.", 400)
-
-    current_password = data.get("current_password", "")
-    new_password = data.get("new_password", "")
-
-    if not isinstance(current_password, str):
-        return _error("Current password is required.", 400)
-
-    if not isinstance(new_password, str):
-        return _error("New password is required.", 400)
-
-    user = _db().users.find_one({
-        "_id": g.current_user["_id"]
-    })
-
-    stored_hash = user.get("passwordHash")
-
-    if not _check_password(stored_hash, current_password):
-        return _error("Current password is incorrect.", 401)
-
-    if not _valid_password(new_password):
-        return _error(
-            "New password must be at least 8 characters and no more than 256 bytes.",
-            400
-        )
-
+    data = require_json()
+    current_password = data.get("current_password")
+    user = _db().users.find_one({"_id": g.current_user["_id"]})
+    _require_password(user, current_password, field="current_password")
+    try:
+        new_password = check_password_strength(data.get("new_password"))
+    except ApiError as e:
+        e.details = {"field": "new_password"}
+        raise
     if current_password == new_password:
-        return _error(
-            "New password must be different from the current password.",
-            400
-        )
-
-    _db().users.update_one(
-        {"_id": user["_id"]},
-        {
-            "$set": {
-                "passwordHash": _hash_password(new_password),
-                "updatedAt": _now()
-            }
-        }
-    )
-
-    return jsonify({
-        "success": True,
-        "message": "Password changed successfully."
-    }), 200
+        raise ApiError(400, "validation_error", "New password must be different from the current password.",
+                       {"field": "new_password"})
+    _db().users.update_one({"_id": user["_id"]},
+                           {"$set": {"passwordHash": _hash_password(new_password), "updatedAt": _now()}})
+    return jsonify({"success": True, "message": "Password changed."}), 200
 
 
 @bp.delete("/me")
 @token_required
 def delete_me():
+    """Delete the account and every report it owns. Requires the current password."""
+    data = request.get_json(silent=True) or {}
     db = _db()
-    user_id = g.current_user["_id"]
+    user = db.users.find_one({"_id": g.current_user["_id"]})
+    _require_password(user, data.get("password"))
+    user_id = user["_id"]
 
     # Support the imported camelCase schema and older snake_case records.
-    reports = list(db.reports.find({
-        "$or": [
-            {"userId": user_id},
-            {"user_id": user_id}
-        ]
-    }, {"_id": 1}))
-
-    report_ids = [report["_id"] for report in reports]
-
-    # Delete test results belonging to the user's reports first.
+    owner = {"$or": [{"userId": user_id}, {"user_id": user_id}]}
+    report_ids = [r["_id"] for r in db.reports.find(owner, {"_id": 1})]
     if report_ids:
-        db.testResults.delete_many({
-            "$or": [
-                {"reportId": {"$in": report_ids}},
-                {"report_id": {"$in": report_ids}}
-            ]
-        })
-
-    db.reports.delete_many({
-        "$or": [
-            {"userId": user_id},
-            {"user_id": user_id}
-        ]
-    })
-
+        db.testResults.delete_many({"$or": [{"reportId": {"$in": report_ids}},
+                                            {"report_id": {"$in": report_ids}}]})
+    db.reports.delete_many(owner)
     db.users.delete_one({"_id": user_id})
-
-    return jsonify({
-        "success": True,
-        "message": "Account and associated reports deleted successfully."
-    }), 200
+    return jsonify({"success": True, "message": "Account and all saved reports deleted."}), 200

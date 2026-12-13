@@ -16,7 +16,7 @@ from services.extraction_service import extract_text, validate_upload
 from services.reference_data import DISCLAIMER
 from utils.decorators import token_required
 from utils.responses import ApiError, iso, utcnow
-from utils.validators import clean_items, clean_sex, clean_title, require_json
+from utils.validators import clean_items, clean_profile, clean_sex, clean_title, require_json
 
 bp = Blueprint("reports", __name__, url_prefix="/api/reports")
 
@@ -45,6 +45,13 @@ def _report_owner_query(user_id):
     }
 
 
+def _profile_matches(doc, profile):
+    """Imported (camelCase) reports have no profile tag; they belong to 'Self'."""
+    if not profile:
+        return True
+    return (doc.get("profile") or "Self") == profile
+
+
 def _own_report_or_404(report_id):
     doc = get_db().reports.find_one({
         "_id": _object_id(report_id),
@@ -67,15 +74,84 @@ def _imported_results(doc):
     results = []
 
     for record in records:
-        results.append({
-            "name": record.get("parameter", ""),
-            "value": record.get("numericValue", record.get("value")),
-            "unit": record.get("unit"),
-            "reference_range": record.get("referenceRange"),
-            "status": record.get("status", "UNKNOWN")
-        })
+        name = record.get("parameter", "") or "Unnamed test"
+        value = _to_number(record.get("numericValue", record.get("value")))
+        reference = record.get("referenceRange")
+        lab_status = _IMPORTED_STATUS.get(
+            str(record.get("status", "")).strip().upper(), "unknown"
+        )
+
+        if value is None:
+            # Nothing numeric to analyse: pass the stored values through.
+            results.append({
+                "test_key": None, "name": name, "category": None,
+                "value": record.get("value"), "unit": record.get("unit"),
+                "ref_low": None, "ref_high": None, "ref_source": None,
+                "reference_range": reference, "status": lab_status,
+                "explanation": None, "note": None,
+            })
+            continue
+
+        low, high = _parse_range(reference)
+        item = {"name": name, "value": value, "unit": record.get("unit")}
+        if low is not None or high is not None:
+            item.update(ref_low=low, ref_high=high)
+
+        # Same analysis as native reports: canonical name, glossary key,
+        # status in the app's vocabulary and a plain-language explanation.
+        result = analysis.analyze_item(item)
+        if result["status"] == "unknown" and lab_status != "unknown":
+            result["status"] = lab_status
+        result["reference_range"] = reference
+        results.append(result)
 
     return results
+
+
+# Status words used by the imported (camelCase) testResults collection.
+_IMPORTED_STATUS = {
+    "BELOW RANGE": "low", "LOW": "low",
+    "ABOVE RANGE": "high", "HIGH": "high",
+    "WITHIN RANGE": "normal", "NORMAL": "normal",
+}
+
+_NUM = r"(-?\d+(?:\.\d+)?)"
+
+
+def _to_number(raw):
+    if isinstance(raw, bool):
+        return None
+    if isinstance(raw, (int, float)):
+        return float(raw)
+    try:
+        return float(str(raw).strip())
+    except (TypeError, ValueError):
+        return None
+
+
+def _parse_range(text):
+    """Read '12-16', 'Below 200', '< 200', 'Above 40', '>= 40' into (low, high)."""
+    if not isinstance(text, str):
+        return None, None
+    t = text.strip().lower()
+    m = re.fullmatch(_NUM + r"\s*(?:-|–|to)\s*" + _NUM, t)
+    if m:
+        return float(m.group(1)), float(m.group(2))
+    m = re.fullmatch(r"(?:below|under|less than|<=?|up to)\s*" + _NUM, t)
+    if m:
+        return None, float(m.group(1))
+    m = re.fullmatch(r"(?:above|over|more than|greater than|>=?)\s*" + _NUM, t)
+    if m:
+        return float(m.group(1)), None
+    return None, None
+
+
+def _imported_summary(results):
+    summary = {"total": len(results), "normal": 0, "low": 0, "high": 0, "unknown": 0}
+    for r in results:
+        summary[r["status"] if r["status"] in summary else "unknown"] += 1
+    summary["needs_review"] = summary["low"] + summary["high"]
+    return summary
 
 
 def _serialize(doc, full=True):
@@ -93,15 +169,19 @@ def _serialize(doc, full=True):
             "file_type": None,
             "extraction_method": None,
             "sex": None,
-            "summary": {
-                "overall": str(doc.get("status", "unknown")).lower()
-            },
+            "profile": "Self",
             "created_at": iso(created) if created else None,
             "updated_at": iso(updated) if updated else None
         }
 
+        results = _imported_results(doc)
+        out["summary"] = {
+            **_imported_summary(results),
+            "overall": str(doc.get("status", "unknown")).lower(),
+        }
+
         if full:
-            out["results"] = _imported_results(doc)
+            out["results"] = results
             out["disclaimer"] = DISCLAIMER
 
         return out
@@ -114,6 +194,7 @@ def _serialize(doc, full=True):
         "file_type": doc.get("file_type"),
         "extraction_method": doc.get("extraction_method"),
         "sex": doc.get("sex"),
+        "profile": doc.get("profile", "Self"),
         "summary": doc.get("summary", {}),
         "created_at": iso(doc["created_at"]),
         "updated_at": iso(doc["updated_at"])
@@ -163,7 +244,8 @@ def _save_report(
     source,
     file_name=None,
     file_type=None,
-    method="manual"
+    method="manual",
+    profile="Self"
 ):
     results, summary = analysis.analyze_items(items, sex)
     now = utcnow()
@@ -176,6 +258,7 @@ def _save_report(
         "file_type": file_type,
         "extraction_method": method,
         "sex": sex,
+        "profile": profile,
         "results": results,
         "summary": summary,
         "disclaimer": DISCLAIMER,
@@ -204,6 +287,14 @@ def _report_date(doc):
         return doc.get("reportDate") or doc.get("createdAt")
 
     return doc.get("created_at")
+
+
+def _sort_key(doc):
+    """Date first; the ObjectId breaks ties between reports saved in the same millisecond."""
+    date = _report_date(doc) or utcnow()
+    if date.tzinfo is not None:
+        date = date.replace(tzinfo=None)
+    return (date, doc["_id"])
 
 
 # ----------------------------------------------------------------
@@ -248,6 +339,7 @@ def create_report():
 
     items = clean_items(data.get("items"))
     sex = clean_sex(data.get("sex"))
+    profile = clean_profile(data.get("profile"))
 
     source = (
         "manual"
@@ -278,7 +370,12 @@ def create_report():
         title,
         source,
         file_name=(file_name or "")[:200] or None,
-        method=method
+        file_type=(
+            file_name.rsplit(".", 1)[1].lower()[:10]
+            if file_name and "." in file_name else None
+        ),
+        method=method,
+        profile=profile
     )
 
     return jsonify({
@@ -294,6 +391,7 @@ def upload_report():
     filename, kind, data = _read_upload()
 
     sex = clean_sex(request.form.get("sex"))
+    profile = clean_profile(request.form.get("profile"))
 
     title = clean_title(
         request.form.get("title"),
@@ -312,7 +410,8 @@ def upload_report():
         "upload",
         file_name=filename[:200],
         file_type=filename.rsplit(".", 1)[1].lower(),
-        method=method
+        method=method,
+        profile=profile
     )
 
     return jsonify({
@@ -342,7 +441,12 @@ def list_reports():
     user_id = g.current_user["_id"]
     col = get_db().reports
 
-    docs = list(col.find(_report_owner_query(user_id)))
+    profile = clean_profile(request.args.get("profile"), default=None)
+
+    docs = [
+        doc for doc in col.find(_report_owner_query(user_id))
+        if _profile_matches(doc, profile)
+    ]
 
     search = request.args.get("search", "").strip()
 
@@ -359,10 +463,7 @@ def list_reports():
         ]
 
     # Sort both schemas together by their respective date fields.
-    docs.sort(
-        key=lambda doc: _report_date(doc) or utcnow(),
-        reverse=True
-    )
+    docs.sort(key=_sort_key, reverse=True)
 
     total = len(docs)
 
@@ -425,13 +526,14 @@ def trends():
 
     user_id = g.current_user["_id"]
 
-    reports = list(
-        get_db().reports.find(_report_owner_query(user_id))
-    )
+    profile = clean_profile(request.args.get("profile"), default=None)
 
-    reports.sort(
-        key=lambda doc: _report_date(doc) or utcnow()
-    )
+    reports = [
+        doc for doc in get_db().reports.find(_report_owner_query(user_id))
+        if _profile_matches(doc, profile)
+    ]
+
+    reports.sort(key=_sort_key)
 
     points = []
 
@@ -440,14 +542,15 @@ def trends():
 
         if _is_imported_report(doc):
             for result in _imported_results(doc):
-                result_key = analysis.find_test(result["name"])[0]
-
-                if result_key == key:
+                if result.get("test_key") == key:
                     points.append({
                         "report_id": str(doc["_id"]),
+                        "report_title": doc.get("reportName"),
                         "date": iso(report_date),
                         "value": result["value"],
                         "unit": result["unit"],
+                        "ref_low": result.get("ref_low"),
+                        "ref_high": result.get("ref_high"),
                         "status": result["status"]
                     })
                     break
@@ -457,9 +560,12 @@ def trends():
                 if result.get("test_key") == key:
                     points.append({
                         "report_id": str(doc["_id"]),
+                        "report_title": doc.get("title"),
                         "date": iso(report_date),
                         "value": result["value"],
                         "unit": result["unit"],
+                        "ref_low": result.get("ref_low"),
+                        "ref_high": result.get("ref_high"),
                         "status": result["status"]
                     })
                     break
@@ -469,6 +575,34 @@ def trends():
         "name": analysis.TESTS[key]["name"],
         "points": points
     })
+
+
+@bp.get("/trends/available")
+@token_required
+def trends_available():
+    """Which known tests appear in the user's reports, and in how many of them."""
+
+    profile = clean_profile(request.args.get("profile"), default=None)
+    counts = {}
+
+    for doc in get_db().reports.find(_report_owner_query(g.current_user["_id"])):
+        if not _profile_matches(doc, profile):
+            continue
+        if _is_imported_report(doc):
+            keys = {r.get("test_key") for r in _imported_results(doc)}
+        else:
+            keys = {r.get("test_key") for r in doc.get("results", [])}
+        for key in keys:
+            if key in analysis.TESTS:
+                counts[key] = counts.get(key, 0) + 1
+
+    tests = [
+        {"test_key": k, "name": analysis.TESTS[k]["name"], "category": analysis.TESTS[k]["category"],
+         "unit": analysis.TESTS[k]["unit"], "reports": n}
+        for k, n in counts.items()
+    ]
+    tests.sort(key=lambda t: (-t["reports"], t["name"]))
+    return jsonify({"tests": tests})
 
 
 # ----------------------------------------------------------------
@@ -501,6 +635,7 @@ def update_report(report_id):
     )
 
     title = clean_title(data.get("title"), doc["title"])
+    profile = clean_profile(data.get("profile"), default=doc.get("profile", "Self"))
 
     results, summary = analysis.analyze_items(items, sex)
 
@@ -512,6 +647,7 @@ def update_report(report_id):
                 "summary": summary,
                 "sex": sex,
                 "title": title,
+                "profile": profile,
                 "updated_at": utcnow()
             }
         }

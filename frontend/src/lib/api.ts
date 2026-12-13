@@ -1,9 +1,8 @@
-export type ApiConfig = { baseUrl: string }
-export type FamilyProfile = 'Self' | 'Mother' | 'Father' | 'Family'
-export type UploadValidation = { accepted: boolean; code: string; message: string; supportedFormats: string[] }
-export type DoctorBriefRequest = { reportId: string; selectedMarkerIds: string[]; selectedQuestions: string[]; familyProfile: FamilyProfile }
-export type DoctorBriefResponse = { markers: string[]; questions: string[]; disclaimer?: string }
-export type ReportSummary = { id: string; name: string; date: string; parameters: number }
+// HealthDecode API client: every call goes to the Flask backend. There are no demo fallbacks;
+// failures surface as ApiError so the UI can show a real message.
+import type { FamilyProfile } from '../data/sampleData'
+
+export type { FamilyProfile }
 export type AsyncState<T> =
   | { status: 'idle'; data: null; error: null }
   | { status: 'loading'; data: T | null; error: null }
@@ -11,343 +10,234 @@ export type AsyncState<T> =
   | { status: 'error'; data: T | null; error: string }
 
 export class ApiError extends Error {
-  constructor(message: string, public readonly code = 'API_ERROR', public readonly status?: number) {
+  constructor(message: string, public readonly code = 'API_ERROR', public readonly status?: number, public readonly field?: string) {
     super(message)
     this.name = 'ApiError'
   }
 }
 
-export type AuthSession = { userId: string; displayName: string; role: string; email?: string; isDemo: boolean }
+export type User = { id: string; name: string; email: string; role: string; created_at: string | null }
+export type AuthSession = { userId: string; displayName: string; role: string; email: string }
 export type AuthCredentials = { email: string; password: string }
 export type RegisterPayload = { name: string; email: string; password: string; confirm_password?: string }
 
-const demoSessionKey = 'healthdecode-demo-session'
-const tokenStorageKey = 'healthdecode_access_token'
+export type ResultStatus = 'low' | 'normal' | 'high' | 'unknown'
+export type BackendResult = {
+  test_key: string | null
+  name: string
+  category: string | null
+  value: number | string
+  unit: string | null
+  ref_low: number | null
+  ref_high: number | null
+  ref_source: 'report' | 'default' | null
+  status: ResultStatus | string
+  explanation?: string
+  note?: string | null
+  reference_range?: string | null // imported (database-team) reports
+}
+export type ReportSummaryCounts = { total?: number; normal?: number; low?: number; high?: number; unknown?: number; needs_review?: number; overall?: string }
+export type BackendReport = {
+  id: string
+  title: string
+  source: string
+  file_name: string | null
+  file_type: string | null
+  extraction_method: string | null
+  sex: 'male' | 'female' | null
+  profile: FamilyProfile
+  summary: ReportSummaryCounts
+  results?: BackendResult[]
+  disclaimer?: string
+  created_at: string | null
+  updated_at: string | null
+}
+export type ReportItem = { name: string; value: number; unit?: string | null; ref_low?: number | null; ref_high?: number | null }
+export type ReportPayload = { title?: string; sex?: 'male' | 'female' | null; profile?: FamilyProfile; source?: 'manual' | 'upload'; file_name?: string | null; items: ReportItem[] }
+export type ExtractedItem = { name: string; value: number | string; unit: string | null; ref_low: number | null; ref_high: number | null }
+export type ExtractResponse = { extraction_method: string; pages: number; items: ExtractedItem[]; text_preview: string }
+export type TrendPoint = { report_id: string; report_title: string | null; date: string; value: number; unit: string | null; ref_low: number | null; ref_high: number | null; status: string }
+export type TrendResponse = { test_key: string; name: string; points: TrendPoint[] }
+export type AvailableTest = { test_key: string; name: string; category: string; unit: string; reports: number }
+export type GlossaryTest = {
+  test_key: string; name: string; category: string; unit: string
+  what_it_measures: string; if_low: string; if_high: string
+  typical_range: Record<string, { low: number | null; high: number | null }>
+  note: string | null
+  translations?: Partial<Record<'kn' | 'hi', GlossaryText>>
+}
+export type GlossaryText = { name: string; what: string; low: string; high: string; note?: string; category: string }
+export type AskResponse = { answer: string; test_key: string | null; report_id: string | null; disclaimer?: string }
+
+// ---------------------------------------------------------------- config
+const rawBase = String(import.meta.env.VITE_API_BASE_URL ?? 'http://127.0.0.1:5000').trim().replace(/\/+$/, '')
+export const apiConfig = { baseUrl: `${rawBase.endsWith('/api') ? rawBase.slice(0, -4) : rawBase}/api` }
+
+// ---------------------------------------------------------------- token + session storage
+const TOKEN_KEY = 'healthdecode_access_token'
+const SESSION_KEY = 'healthdecode-session'
+
+function stores(): Storage[] {
+  try { return [window.localStorage, window.sessionStorage] } catch { return [] }
+}
 
 export function getAccessToken(): string | null {
+  for (const s of stores()) {
+    const t = s.getItem(TOKEN_KEY)
+    if (t) return t
+  }
+  return null
+}
+
+/** remember=true keeps the token after the browser closes; otherwise it lasts for this tab session. */
+export function setAccessToken(token: string | null, remember = true): void {
+  for (const s of stores()) s.removeItem(TOKEN_KEY)
+  if (token) (remember ? window.localStorage : window.sessionStorage).setItem(TOKEN_KEY, token)
+}
+
+export function getCachedSession(): AuthSession | null {
+  if (!getAccessToken()) return null
   try {
-    return window.localStorage.getItem(tokenStorageKey)
+    const raw = window.sessionStorage.getItem(SESSION_KEY) ?? window.localStorage.getItem(SESSION_KEY)
+    return raw ? (JSON.parse(raw) as AuthSession) : null
   } catch {
     return null
   }
 }
 
-export function setAccessToken(token: string | null): void {
-  try {
-    if (token) {
-      window.localStorage.setItem(tokenStorageKey, token)
-    } else {
-      window.localStorage.removeItem(tokenStorageKey)
-    }
-  } catch {
-    // ignore storage errors
+function cacheSession(user: User): AuthSession {
+  const session: AuthSession = { userId: user.id, displayName: user.name, role: user.role, email: user.email }
+  const json = JSON.stringify(session)
+  window.sessionStorage.setItem(SESSION_KEY, json)
+  if (window.localStorage.getItem(TOKEN_KEY)) window.localStorage.setItem(SESSION_KEY, json)
+  window.dispatchEvent(new CustomEvent('healthdecode:session', { detail: session }))
+  return session
+}
+
+export function clearSession(): void {
+  setAccessToken(null)
+  for (const s of stores()) {
+    s.removeItem(SESSION_KEY)
+    s.removeItem('healthdecode-review-rows')
   }
 }
 
-export const demoAuth = {
-  getSession(): AuthSession | null {
-    try {
-      const value = window.sessionStorage.getItem(demoSessionKey)
-      return value ? (JSON.parse(value) as AuthSession) : null
-    } catch {
-      return null
-    }
-  },
-  signIn(user: { id: string; name: string; role: string; email?: string }): AuthSession {
-    const session: AuthSession = {
-      userId: user.id,
-      displayName: user.name,
-      role: user.role,
-      email: user.email,
-      isDemo: true,
-    }
-    window.sessionStorage.setItem(demoSessionKey, JSON.stringify(session))
-    return session
-  },
-  signOut() {
-    window.sessionStorage.removeItem(demoSessionKey)
-    setAccessToken(null)
-  },
-}
-
-export type HealthDecodeApi = {
-  uploadReport: (file: File, opts?: { title?: string; sex?: 'male' | 'female' }) => Promise<ReportSummary>
-  getReport: (id: string) => Promise<ReportSummary>
-  listReports: (params?: { page?: number; limit?: number; search?: string }) => Promise<{ reports: ReportSummary[]; total: number }>
-  getTrends: (test: string) => Promise<{ test_key: string; name: string; points: Array<{ report_id: string; date: string; value: number | string; unit: string | null; status: string }> }>
-  deleteReport: (id: string) => Promise<void>
-  askQuestion: (reportId: string, question: string) => Promise<{ answer: string; disclaimer?: string }>
-  validateUpload: (file: File) => Promise<UploadValidation>
-  generateDoctorBrief: (request: DoctorBriefRequest) => Promise<DoctorBriefResponse>
-}
-
-export type HealthDecodeAuthApi = {
-  getSession: () => Promise<AuthSession | null>
-  signIn: (credentials: AuthCredentials) => Promise<AuthSession>
-  register: (payload: RegisterPayload) => Promise<AuthSession>
-  signOut: () => Promise<void>
-}
-
-// Normalizes VITE_API_BASE_URL (e.g. http://127.0.0.1:5000) without duplicating /api
-const rawBase = String(import.meta.env.VITE_API_BASE_URL ?? 'http://127.0.0.1:5000')
-  .trim()
-  .replace(/\/+$/, '')
-const normalizedRoot = rawBase.endsWith('/api') ? rawBase.slice(0, -4) : rawBase
-
-export const apiConfig: ApiConfig = {
-  baseUrl: `${normalizedRoot}/api`,
-}
-
-function mapUserToSession(user: { id?: string; name?: string; role?: string; email?: string }, isDemo = false): AuthSession {
-  return {
-    userId: String(user.id ?? user.email ?? 'user'),
-    displayName: String(user.name ?? 'User'),
-    role: String(user.role ?? 'user'),
-    email: user.email,
-    isDemo,
-  }
-}
-
-function mapBackendReportToSummary(raw: any): ReportSummary {
-  const report = raw?.report ?? raw ?? {}
-  const results = Array.isArray(report.results) ? report.results : []
-  const summaryTotal = typeof report.summary?.total === 'number' ? report.summary.total : results.length
-  const dateStr = report.created_at
-    ? new Date(report.created_at).toLocaleDateString('en-GB', {
-        day: '2-digit',
-        month: 'short',
-        year: 'numeric',
-      })
-    : new Date().toLocaleDateString('en-GB', {
-        day: '2-digit',
-        month: 'short',
-        year: 'numeric',
-      })
-
-  return {
-    id: String(report.id ?? 'report'),
-    name: String(report.title ?? report.file_name ?? 'Health report'),
-    date: dateStr,
-    parameters: summaryTotal,
-  }
-}
-
-async function requestJson<T>(
-  path: string,
-  init: RequestInit & { auth?: boolean } = {}
-): Promise<T> {
-  const { auth = false, headers, body, ...rest } = init
+// ---------------------------------------------------------------- request helper
+async function request<T>(path: string, init: RequestInit & { auth?: boolean } = {}): Promise<T> {
+  const { auth = true, headers, body, ...rest } = init
   const reqHeaders = new Headers(headers)
-
   if (auth) {
     const token = getAccessToken()
-    if (token) {
-      reqHeaders.set('Authorization', `Bearer ${token}`)
-    }
+    if (token) reqHeaders.set('Authorization', `Bearer ${token}`)
   }
-
-  if (!(body instanceof FormData) && !reqHeaders.has('Content-Type')) {
+  if (body !== undefined && !(body instanceof FormData) && !reqHeaders.has('Content-Type')) {
     reqHeaders.set('Content-Type', 'application/json')
   }
 
-  const response = await fetch(`${apiConfig.baseUrl}${path}`, {
-    ...rest,
-    headers: reqHeaders,
-    body,
-  })
-
-  const data = await response.json().catch(() => ({} as any))
-
-  if (!response.ok) {
-    const message =
-      data?.error?.message ||
-      data?.message ||
-      (typeof data?.error === 'string' ? data.error : '') ||
-      `Request failed (${response.status})`
-    const code = data?.error?.code || `HTTP_${response.status}`
-    throw new ApiError(message, code, response.status)
+  let response: Response
+  try {
+    response = await fetch(`${apiConfig.baseUrl}${path}`, { ...rest, headers: reqHeaders, body })
+  } catch {
+    throw new ApiError('Cannot reach the HealthDecode server. Check that the backend is running.', 'NETWORK_ERROR')
   }
 
-  if (response.status === 204) return undefined as T
+  const data = await response.json().catch(() => ({}) as Record<string, any>)
+  if (!response.ok) {
+    const message = data?.error?.message || data?.message || `Request failed (${response.status})`
+    const code = data?.error?.code || `HTTP_${response.status}`
+    if (auth && response.status === 401 && path !== '/auth/change-password' && path !== '/auth/me') {
+      // Session expired or revoked: send the user back to login.
+      clearSession()
+      window.dispatchEvent(new CustomEvent('healthdecode:unauthorized', { detail: code }))
+    }
+    throw new ApiError(message, code, response.status, data?.error?.details?.field)
+  }
   return data as T
 }
 
-export async function withRetry<T>(request: () => Promise<T>, retries = 2): Promise<T> {
-  let lastError: unknown
-  for (let attempt = 0; attempt <= retries; attempt += 1) {
-    try {
-      return await request()
-    } catch (error) {
-      lastError = error
-      if (attempt < retries) {
-        await new Promise((resolve) => window.setTimeout(resolve, 250 * (attempt + 1)))
-      }
-    }
-  }
-  throw lastError instanceof Error ? lastError : new ApiError('The request could not be completed.')
-}
+const json = (value: unknown) => JSON.stringify(value)
 
-export const healthDecodeAuthApi: HealthDecodeAuthApi = {
-  async getSession() {
-    const token = getAccessToken()
-    if (!token) return demoAuth.getSession()
+// ---------------------------------------------------------------- auth
+export const authApi = {
+  async signIn(credentials: AuthCredentials, remember = true): Promise<AuthSession> {
+    const res = await request<{ token: string; user: User }>('/auth/login', { method: 'POST', body: json(credentials), auth: false })
+    setAccessToken(res.token, remember)
+    return cacheSession(res.user)
+  },
+  async register(payload: RegisterPayload): Promise<AuthSession> {
+    const res = await request<{ token: string; user: User }>('/auth/register', { method: 'POST', body: json(payload), auth: false })
+    setAccessToken(res.token, true)
+    return cacheSession(res.user)
+  },
+  async me(): Promise<AuthSession> {
+    const res = await request<{ user: User }>('/auth/me')
+    return cacheSession(res.user)
+  },
+  async signOut(): Promise<void> {
     try {
-      const res = await requestJson<{ user: { id: string; name: string; role: string; email?: string } }>(
-        '/auth/me',
-        { auth: true }
-      )
-      return mapUserToSession(res.user, false)
+      if (getAccessToken()) await request('/auth/logout', { method: 'POST' })
     } catch {
-      return demoAuth.getSession()
-    }
-  },
-
-  async signIn(credentials) {
-    try {
-      const res = await requestJson<{
-        token: string
-        user: { id: string; name: string; role: string; email?: string }
-      }>('/auth/login', {
-        method: 'POST',
-        body: JSON.stringify(credentials),
-      })
-      if (res.token) setAccessToken(res.token)
-      const session = mapUserToSession(res.user, false)
-      window.sessionStorage.setItem(demoSessionKey, JSON.stringify(session))
-      return session
-    } catch (err) {
-      if (err instanceof ApiError && (err.status === 400 || err.status === 401 || err.status === 403)) {
-        throw err
-      }
-      return demoAuth.signIn({
-        id: credentials.email.split('@')[0] || 'demo-user',
-        name: 'Demo User',
-        role: 'Demo patient',
-        email: credentials.email,
-      })
-    }
-  },
-
-  async register(payload) {
-    const res = await requestJson<{
-      token?: string
-      user: { id: string; name: string; role: string; email?: string }
-    }>('/auth/register', {
-      method: 'POST',
-      body: JSON.stringify(payload),
-    })
-    if (res.token) setAccessToken(res.token)
-    const session = mapUserToSession(res.user, false)
-    window.sessionStorage.setItem(demoSessionKey, JSON.stringify(session))
-    return session
-  },
-
-  async signOut() {
-    try {
-      if (getAccessToken()) {
-        await requestJson<void>('/auth/logout', { method: 'POST', auth: true })
-      }
-    } catch {
-      // ignore logout error if token already expired
+      /* token may already be expired */
     } finally {
-      demoAuth.signOut()
+      clearSession()
     }
+  },
+  async updateProfile(changes: { name?: string; email?: string }): Promise<AuthSession> {
+    const res = await request<{ user: User }>('/auth/me', { method: 'PATCH', body: json(changes) })
+    return cacheSession(res.user)
+  },
+  changePassword: (current_password: string, new_password: string) =>
+    request<{ message: string }>('/auth/change-password', { method: 'POST', body: json({ current_password, new_password }) }),
+  async deleteAccount(password: string): Promise<void> {
+    await request('/auth/me', { method: 'DELETE', body: json({ password }) })
+    clearSession()
   },
 }
 
-export const demoApi = {
-  async loadReport(simulateError = false): Promise<ReportSummary> {
-    await new Promise((resolve) => window.setTimeout(resolve, 550))
-    if (simulateError) {
-      throw new ApiError('The sample report could not be loaded. Retry the demo request.', 'DEMO_LOAD_FAILED')
-    }
-    return { id: 'demo-jun-2024', name: 'Routine panel', date: '21 Jun 2024', parameters: 5 }
-  },
+// ---------------------------------------------------------------- reports
+function qs(params: Record<string, string | number | undefined | null>) {
+  const q = new URLSearchParams()
+  for (const [k, v] of Object.entries(params)) if (v !== undefined && v !== null && v !== '') q.set(k, String(v))
+  const s = q.toString()
+  return s ? `?${s}` : ''
 }
 
-const offlineReport: ReportSummary = { id: 'demo-jun-2024', name: 'Routine panel', date: '21 Jun 2024', parameters: 5 }
-
-export const healthDecodeApi: HealthDecodeApi = {
-  async uploadReport(file, opts) {
+export const reportsApi = {
+  extract(file: File) {
     const body = new FormData()
     body.append('file', file)
-    if (opts?.title) body.append('title', opts.title)
-    if (opts?.sex) body.append('sex', opts.sex)
-    try {
-      const response = await requestJson<{ report: any }>('/reports/upload', {
-        method: 'POST',
-        body,
-        auth: true,
-      })
-      return mapBackendReportToSummary(response)
-    } catch (err) {
-      if (err instanceof ApiError && err.status === 401) throw err
-      return offlineReport
-    }
+    return request<ExtractResponse>('/reports/extract', { method: 'POST', body })
   },
+  create: (payload: ReportPayload) => request<{ report: BackendReport }>('/reports', { method: 'POST', body: json(payload) }).then(r => r.report),
+  update: (id: string, payload: Partial<ReportPayload>) =>
+    request<{ report: BackendReport }>(`/reports/${encodeURIComponent(id)}`, { method: 'PUT', body: json(payload) }).then(r => r.report),
+  get: (id: string) => request<{ report: BackendReport }>(`/reports/${encodeURIComponent(id)}`).then(r => r.report),
+  list: (params: { page?: number; limit?: number; search?: string; profile?: FamilyProfile | null } = {}) =>
+    request<{ reports: BackendReport[]; total: number; page: number; limit: number }>(`/reports${qs(params)}`),
+  remove: (id: string) => request<{ message: string }>(`/reports/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+  trends: (test: string, profile?: FamilyProfile | null) => request<TrendResponse>(`/reports/trends${qs({ test, profile })}`),
+  availableTests: (profile?: FamilyProfile | null) =>
+    request<{ tests: AvailableTest[] }>(`/reports/trends/available${qs({ profile })}`).then(r => r.tests),
+}
 
-  async getReport(id) {
-    try {
-      const response = await requestJson<{ report: any }>(`/reports/${encodeURIComponent(id)}`, {
-        auth: true,
-      })
-      return mapBackendReportToSummary(response)
-    } catch {
-      return { ...offlineReport, id }
-    }
+// ---------------------------------------------------------------- glossary + ask
+let glossaryCache: Promise<GlossaryTest[]> | null = null
+export const glossaryApi = {
+  list(): Promise<GlossaryTest[]> {
+    glossaryCache ??= request<{ tests: GlossaryTest[] }>('/glossary', { auth: false })
+      .then(r => r.tests)
+      .catch(err => { glossaryCache = null; throw err })
+    return glossaryCache
   },
+}
 
-  async listReports(params) {
-    const qs = new URLSearchParams()
-    if (params?.page) qs.set('page', String(params.page))
-    if (params?.limit) qs.set('limit', String(params.limit))
-    if (params?.search) qs.set('search', params.search)
-    const suffix = qs.toString() ? `?${qs.toString()}` : ''
-    const res = await requestJson<{ reports: any[]; total: number }>(`/reports${suffix}`, {
-      auth: true,
-    })
-    return {
-      reports: (res.reports ?? []).map((r) => mapBackendReportToSummary({ report: r })),
-      total: res.total ?? 0,
-    }
-  },
+export const askApi = {
+  ask: (question: string, profile?: FamilyProfile | null) =>
+    request<AskResponse>('/ask', { method: 'POST', body: json({ question, profile: profile ?? undefined }) }),
+  suggestions: (profile?: FamilyProfile | null) =>
+    request<{ suggestions: string[] }>(`/ask/suggestions${qs({ profile })}`).then(r => r.suggestions),
+}
 
-  async getTrends(test) {
-    const qs = new URLSearchParams({ test })
-    return requestJson(`/reports/trends?${qs.toString()}`, { auth: true })
-  },
-
-  async deleteReport(id) {
-    await requestJson(`/reports/${encodeURIComponent(id)}`, {
-      method: 'DELETE',
-      auth: true,
-    })
-  },
-
-  async validateUpload(file) {
-    const ext = file.name.toLowerCase().split('.').pop()
-    const ok = ['pdf', 'jpg', 'jpeg', 'png'].includes(ext ?? '')
-    return {
-      accepted: ok,
-      code: ok ? 'ok' : 'unsupported-format',
-      message: ok ? 'Supported laboratory report format.' : 'Choose a PDF, JPG, or PNG laboratory report.',
-      supportedFormats: ['PDF', 'JPG', 'PNG'],
-    }
-  },
-
-  async generateDoctorBrief(request) {
-    return {
-      markers: request.selectedMarkerIds,
-      questions: request.selectedQuestions,
-      disclaimer: 'Educational information only. HealthDecode does not diagnose conditions or recommend treatment.',
-    }
-  },
-
-  async askQuestion(_reportId, _question) {
-    return {
-      answer:
-        'Use this as a prompt to discuss the displayed result, its laboratory-supplied reference range, your symptoms, and your history with a qualified healthcare professional.',
-      disclaimer: 'Educational information only. HealthDecode does not diagnose conditions or recommend treatment.',
-    }
-  },
+export function errorMessage(err: unknown, fallback = 'Something went wrong.'): string {
+  return err instanceof Error && err.message ? err.message : fallback
 }

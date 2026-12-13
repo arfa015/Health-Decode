@@ -60,7 +60,17 @@ def make_image(lines=SAMPLE_LINES, fmt="PNG"):
     from PIL import Image, ImageDraw, ImageFont
     img = Image.new("RGB", (1400, 80 + 60 * len(lines)), "white")
     d = ImageDraw.Draw(img)
-    font = ImageFont.truetype("/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf", 34)
+    font = None
+    for path in ("/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",   # Linux
+                 "/System/Library/Fonts/Supplemental/Arial.ttf",      # macOS
+                 "C:/Windows/Fonts/arial.ttf"):                       # Windows
+        try:
+            font = ImageFont.truetype(path, 34)
+            break
+        except OSError:
+            continue
+    if font is None:
+        font = ImageFont.load_default(size=34)
     for i, line in enumerate(lines):
         d.text((40, 40 + i * 60), line, fill="black", font=font)
     buf = io.BytesIO()

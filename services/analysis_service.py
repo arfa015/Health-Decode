@@ -7,6 +7,7 @@ Two entry points:
 import re
 
 from services.reference_data import DISCLAIMER, IGNORED_WORDS, TESTS
+from services.translations import translations_for
 
 # ---------------------------------------------------------------- units
 _UNIT_SYNONYMS = {
@@ -281,6 +282,7 @@ def glossary():
             "what_it_measures": t["what"], "if_low": t["low"], "if_high": t["high"],
             "typical_range": {k: {"low": v[0], "high": v[1]} for k, v in t["ranges"].items()},
             "note": t["note"],
+            "translations": translations_for(key, t["category"]),
         })
     return out
 

@@ -1,10 +1,13 @@
 import io
+import shutil
 import time
 
 import jwt
 import pytest
 
 from tests.conftest import (SAMPLE_LINES, make_image, make_scanned_pdf, make_text_pdf, register_and_login)
+
+needs_tesseract = pytest.mark.skipif(shutil.which("tesseract") is None, reason="Tesseract OCR is not installed")
 
 
 def upload(client, headers, data, name, path="/api/reports/upload", **form):
@@ -22,15 +25,15 @@ def test_register_stores_hashed_password_and_role(client, app):
     r = client.post("/api/auth/register", json={"name": "Asha Rao", "email": "Asha@Example.com", "password": "Secret123"})
     assert r.status_code == 201
     body = r.get_json()["user"]
-    assert body["role"] == "user" and body["email"] == "asha@example.com" and "password" not in str(body).lower().replace("password_hash", "")
+    assert body["role"] == "patient" and body["email"] == "asha@example.com" and "password" not in str(body).lower()
     doc = app.extensions["mongo_db"].users.find_one({"email": "asha@example.com"})
     assert str(doc["_id"]) == body["id"]
-    assert doc["password_hash"].startswith("$2") and "Secret123" not in doc["password_hash"]
+    assert doc["passwordHash"] and "Secret123" not in doc["passwordHash"]
 
 
 def test_register_cannot_choose_admin_role(client, app):
     client.post("/api/auth/register", json={"name": "Eve Adams", "email": "e@example.com", "password": "Secret123", "role": "admin"})
-    assert app.extensions["mongo_db"].users.find_one({"email": "e@example.com"})["role"] == "user"
+    assert app.extensions["mongo_db"].users.find_one({"email": "e@example.com"})["role"] == "patient"
 
 
 @pytest.mark.parametrize("payload", [
@@ -53,7 +56,7 @@ def test_duplicate_email(client):
 def test_login_returns_correct_user_and_one_hour_token(client, app):
     data = register_and_login(client)
     payload = jwt.decode(data["token"], "x" * 40, algorithms=["HS256"])
-    assert payload["sub"] == data["user"]["id"] and payload["role"] == "user"
+    assert payload["sub"] == data["user"]["id"] and payload["role"] == "patient"
     assert payload["exp"] - payload["iat"] == 3600 and data["expires_in"] == 3600
 
 
@@ -140,6 +143,7 @@ def test_upload_text_pdf(client, auth):
     assert "not a medical diagnosis" in rep["disclaimer"].lower()
 
 
+@needs_tesseract
 @pytest.mark.parametrize("fmt,name", [("PNG", "scan.png"), ("JPEG", "scan.jpg")])
 def test_upload_image_uses_ocr(client, auth, fmt, name):
     headers, _ = auth
@@ -151,6 +155,7 @@ def test_upload_image_uses_ocr(client, auth, fmt, name):
     assert {"hemoglobin", "glucose", "platelets", "cholesterol"} <= keys
 
 
+@needs_tesseract
 def test_upload_scanned_pdf_falls_back_to_ocr(client, auth):
     headers, _ = auth
     r = upload(client, headers, make_scanned_pdf(), "scanned.pdf")

@@ -78,6 +78,20 @@ def clean_sex(value):
     return v
 
 
+ALLOWED_PROFILES = ("Self", "Mother", "Father", "Family")
+
+
+def clean_profile(value, default="Self"):
+    """Family profile tag a report belongs to (keeps trends separate per person)."""
+    if value in (None, ""):
+        return default
+    v = str(value).strip().capitalize()
+    if v not in ALLOWED_PROFILES:
+        raise ApiError(400, "validation_error",
+                       "profile must be one of: " + ", ".join(ALLOWED_PROFILES) + ".", {"field": "profile"})
+    return v
+
+
 def _number(value, field, index):
     if isinstance(value, bool):
         raise ApiError(400, "validation_error", f"{field} must be a number.", {"item": index, "field": field})
