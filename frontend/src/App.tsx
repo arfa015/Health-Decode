@@ -57,6 +57,109 @@ type ExtractedLabItem = {
   ref_high?: string | number | null
 }
 
+type ReviewRowEvaluation = {
+  level: 'low' | 'high' | 'normal' | 'unlisted'
+  label: string
+  markerPercent: number | null
+}
+
+function parseReferenceBounds(rangeText: string): { low: number | null; high: number | null } {
+  const clean = rangeText.trim()
+  if (!clean || clean.toLowerCase() === 'not listed') {
+    return { low: null, high: null }
+  }
+
+  const rangeMatch = clean.match(/(-?\d+(?:\.\d+)?)\s*(?:–|-|to)\s*(-?\d+(?:\.\d+)?)/i)
+  if (rangeMatch) {
+    const low = Number(rangeMatch[1])
+    const high = Number(rangeMatch[2])
+    if (!Number.isNaN(low) && !Number.isNaN(high)) {
+      return { low, high }
+    }
+  }
+
+  const minMatch = clean.match(/(?:>=|>|min(?:imum)?\s*)\s*(-?\d+(?:\.\d+)?)/i)
+  if (minMatch) {
+    const low = Number(minMatch[1])
+    if (!Number.isNaN(low)) return { low, high: null }
+  }
+
+  const maxMatch = clean.match(/(?:<=|<|max(?:imum)?\s*)\s*(-?\d+(?:\.\d+)?)/i)
+  if (maxMatch) {
+    const high = Number(maxMatch[1])
+    if (!Number.isNaN(high)) return { low: null, high }
+  }
+
+  return { low: null, high: null }
+}
+
+function evaluateReviewRow(row: EditableLabValue): ReviewRowEvaluation {
+  const numVal = numericLabValue(row.value)
+  const { low, high } = parseReferenceBounds(row.referenceRange)
+
+  if (numVal !== null && low !== null && high !== null && high > low) {
+    const span = high - low
+    const ratio = (numVal - low) / span
+    const clampedPct = Math.max(4, Math.min(96, 25 + ratio * 50))
+    if (numVal < low) return { level: 'low', label: 'Low', markerPercent: clampedPct }
+    if (numVal > high) return { level: 'high', label: 'High', markerPercent: clampedPct }
+    return { level: 'normal', label: 'Normal', markerPercent: clampedPct }
+  }
+
+  const status = getLabStatus(row.value, row.referenceRange)
+  if (status === 'Below Lab Range') return { level: 'low', label: 'Low', markerPercent: null }
+  if (status === 'Above Lab Range') return { level: 'high', label: 'High', markerPercent: null }
+  if (status === 'Within Lab Range') return { level: 'normal', label: 'Normal', markerPercent: null }
+  return { level: 'unlisted', label: 'Range Not Listed', markerPercent: null }
+}
+
+function ReviewRangeGauge({ row }: { row: EditableLabValue }) {
+  const { level, label, markerPercent } = evaluateReviewRow(row)
+
+  const badgeClass: Record<ReviewRowEvaluation['level'], string> = {
+    low: 'bg-amber-50 text-amber-700 border-amber-200',
+    high: 'bg-rose-50 text-rose-700 border-rose-200',
+    normal: 'bg-emerald-50 text-emerald-700 border-emerald-200',
+    unlisted: 'bg-slate-100 text-slate-600 border-slate-200',
+  }
+
+  const dotClass: Record<ReviewRowEvaluation['level'], string> = {
+    low: 'bg-amber-500 ring-amber-500/25',
+    high: 'bg-rose-500 ring-rose-500/25',
+    normal: 'bg-emerald-500 ring-emerald-500/25',
+    unlisted: 'bg-slate-400 ring-slate-400/25',
+  }
+
+  return (
+    <div className="flex min-w-[165px] flex-col gap-1.5 rounded-xl border border-slate-100 bg-slate-50/80 px-3 py-2">
+      <div className="flex items-center justify-between gap-2 text-[11px]">
+        <span className={`rounded-full border px-2 py-0.5 font-bold ${badgeClass[level]}`}>
+          {label}
+        </span>
+        {row.referenceRange.trim() ? (
+          <span className="truncate font-semibold text-slate-500">{row.referenceRange.trim()}</span>
+        ) : (
+          <span className="text-slate-400">No range</span>
+        )}
+      </div>
+
+      {markerPercent !== null && (
+        <div className="relative h-2 w-full rounded-full bg-slate-200">
+          <div
+            className="absolute top-0 bottom-0 rounded-sm bg-emerald-500/25 border-x border-emerald-500/50"
+            style={{ left: '25%', width: '50%' }}
+          />
+          <div
+            className={`absolute top-1/2 h-3 w-3 -translate-x-1/2 -translate-y-1/2 rounded-full ring-4 ${dotClass[level]}`}
+            style={{ left: `${markerPercent}%` }}
+            title={`Value: ${row.value || '—'} (${label})`}
+          />
+        </div>
+      )}
+    </div>
+  )
+}
+
 function formatRefLowHigh(
   refLow?: string | number | null,
   refHigh?: string | number | null
@@ -310,6 +413,7 @@ function AnalyzePage() {
   const [mode, setMode] = useState<'upload' | 'manual'>('upload')
   const [file, setFile] = useState<File | null>(null)
   const [reviewRows, setReviewRows] = useState<EditableLabValue[]>(() => activeDemoUser().labResults.map(resultToEditable))
+  const [rowFilter, setRowFilter] = useState<'all' | 'attention'>('all')
   const [sampleLoaded, setSampleLoaded] = useState(false)
   const [processing, setProcessing] = useState(false)
   const [dragActive, setDragActive] = useState(false)
@@ -319,6 +423,27 @@ function AnalyzePage() {
   const [familyProfile, setFamilyProfile] = useState<FamilyProfile>('Self')
   const [request, setRequest] = useState<AsyncState<ReportSummary>>({ status: 'idle', data: null, error: null })
   const [uploadedReport, setUploadedReport] = useState<ReportSummary | null>(null)
+
+  const reviewSummary = useMemo(() => {
+    let normal = 0
+    let attention = 0
+    let unlisted = 0
+    for (const row of reviewRows) {
+      const evalResult = evaluateReviewRow(row)
+      if (evalResult.level === 'low' || evalResult.level === 'high') attention += 1
+      else if (evalResult.level === 'normal') normal += 1
+      else unlisted += 1
+    }
+    return { total: reviewRows.length, normal, attention, unlisted }
+  }, [reviewRows])
+
+  const filteredReviewRows = useMemo(() => {
+    if (rowFilter === 'all') return reviewRows
+    return reviewRows.filter(row => {
+      const level = evaluateReviewRow(row).level
+      return level === 'low' || level === 'high'
+    })
+  }, [reviewRows, rowFilter])
 
   const handleFile = async (nextFile?: File) => {
     if (!nextFile) return
@@ -418,7 +543,44 @@ function AnalyzePage() {
     navigate(uploadedReport ? `/reports/${encodeURIComponent(uploadedReport.id)}` : '/reports/demo-results')
   }
 
-  return <AppShell><PageIntro eyebrow="Analyze a report" title="Bring the report into focus." copy="Upload a file or enter values manually, then review the extracted table before opening plain-language explanations." actions={<DemoPill>Report upload</DemoPill>} /><Card className="mb-6 p-2"><div className="grid grid-cols-2 gap-2"><button onClick={() => setMode('upload')} className={`rounded-xl px-4 py-3 text-sm font-bold transition ${mode === 'upload' ? 'bg-cobalt text-white' : 'text-slate-500 hover:bg-slate-50'}`} aria-pressed={mode === 'upload'}><CloudUpload className="mr-2 inline h-4 w-4" />Upload report</button><button onClick={() => setMode('manual')} className={`rounded-xl px-4 py-3 text-sm font-bold transition ${mode === 'manual' ? 'bg-cobalt text-white' : 'text-slate-500 hover:bg-slate-50'}`} aria-pressed={mode === 'manual'}><ClipboardList className="mr-2 inline h-4 w-4" />Enter values manually</button></div></Card><div className="grid gap-6 xl:grid-cols-[1.25fr_0.75fr]"><Card className="p-5 sm:p-8">{mode === 'upload' && <><div onDragOver={e => { e.preventDefault(); setDragActive(true) }} onDragLeave={() => setDragActive(false)} onDrop={e => { e.preventDefault(); setDragActive(false); void handleFile(e.dataTransfer.files[0]) }} className={`rounded-[22px] border-2 border-dashed p-7 text-center transition sm:p-12 ${dragActive ? 'border-cobalt bg-cobalt/[0.05]' : 'border-slate-200 bg-slate-50/70'}`}><span className="mx-auto flex h-14 w-14 items-center justify-center rounded-2xl bg-white text-cobalt shadow-sm"><CloudUpload className="h-7 w-7" /></span><h3 className="mt-5 text-lg font-extrabold tracking-[-0.03em] text-navy">Drop your report here</h3><p className="mx-auto mt-2 max-w-sm text-sm leading-6 text-slate-500">PDF, JPG, or PNG up to 10 MB. Files are sent to your configured Flask backend when available.</p><input ref={inputRef} type="file" accept=".pdf,.jpg,.jpeg,.png" className="hidden" onChange={e => void handleFile(e.target.files?.[0])} /><div className="mt-6 flex flex-wrap justify-center gap-3"><button onClick={() => inputRef.current?.click()} className="action-button button-primary"><UploadCloud className="h-4 w-4" />Browse files</button><button onClick={() => void loadSample()} className="action-button button-secondary">Use sample report</button></div><p className="mt-5 flex items-center justify-center gap-1.5 text-[10px] font-semibold uppercase tracking-[0.14em] text-slate-400"><LockKeyhole className="h-3 w-3" />Connected upload handler</p></div>{file && <div className="mt-5 flex items-center justify-between rounded-2xl border border-slate-200 bg-white p-3"><div className="flex min-w-0 items-center gap-3"><span className="flex h-9 w-9 items-center justify-center rounded-xl bg-cobalt/10 text-cobalt"><Paperclip className="h-4 w-4" /></span><div className="min-w-0"><p className="truncate text-sm font-bold text-navy">{file.name}</p><p className="mt-1 text-xs text-slate-400">{(file.size / 1024 / 1024).toFixed(2)} MB · {processing ? 'Uploading to backend…' : 'Ready for review'}</p></div></div><button onClick={() => { setFile(null); setUploadedReport(null) }} className="rounded-lg p-2 text-slate-400 hover:bg-slate-50 hover:text-red-500" aria-label="Remove file"><X className="h-4 w-4" /></button></div>}{error && <p className="mt-3 flex items-center gap-2 text-xs font-semibold text-red-600"><CircleAlert className="h-4 w-4 shrink-0" /><span>{error}</span></p>}{uploadedReport && !error && <div className="mt-3 rounded-2xl border border-emerald-200 bg-emerald-50/70 px-4 py-3 text-xs text-emerald-900"><p className="font-bold">Uploaded to Flask backend</p><p className="mt-0.5">{file?.name ?? 'Report'} · ID: <span className="font-mono">{uploadedReport.id}</span></p></div>}</>}{mode === 'manual' && <div className="rounded-2xl bg-cobalt/[0.05] p-4"><p className="text-sm font-bold text-navy">Manual entry mode</p><p className="mt-1 text-xs leading-5 text-slate-500">Use the fields below when you want to review values without uploading a file.</p></div>}{processing && <div className="mt-5 space-y-3"><Skeleton className="h-4 w-2/3"/><Skeleton className="h-12 w-full"/><Skeleton className="h-12 w-full"/></div>}{request.status === 'error' && <div className="mt-5"><RetryState message={request.error} onRetry={() => { setSimulateError(false); void loadSample() }} /></div>}{(mode === 'manual' || file || sampleLoaded) && !processing && request.status !== 'error' && <div className="mt-6"><LabValueReviewTable rows={reviewRows} onChange={updateRow} onRemove={removeRow} onAdd={addRow}/><div className="mt-4 flex flex-wrap items-center justify-between gap-3"><p className="text-xs text-slate-500">Review the extracted parameters before opening explanations.</p><ActionButton onClick={openReviewedResults}>Review explanations <ArrowRight className="h-4 w-4"/></ActionButton></div></div>}</Card><div className="space-y-5"><FamilyProfileSelector value={familyProfile} onChange={setFamilyProfile}/><PrivacyScrubPreview enabled={privacyScrub} onChange={setPrivacyScrub}/><PrivacyNotice/><Card className="p-5"><div className="flex items-center gap-2"><span className="flex h-8 w-8 items-center justify-center rounded-xl bg-teal/10 text-teal"><FileCheck2 className="h-4 w-4" /></span><h3 className="text-sm font-bold text-navy">What happens next?</h3></div><div className="mt-5 grid gap-4">{['Choose upload or manual entry', 'Review names, values, units, and ranges', 'Open explanations and doctor prompts'].map((item, index) => <div key={item} className="flex gap-3"><span className="data-number text-xs font-bold text-cobalt">0{index + 1}</span><p className="text-xs leading-5 text-slate-500">{item}</p></div>)}</div></Card><Card className="p-5"><p className="eyebrow">Testing states</p><p className="mt-3 text-xs leading-5 text-slate-500">The retryable error state is wired through the local demo API seam for frontend testing.</p><button onClick={() => { setSimulateError(true); void loadSample() }} className="mt-4 text-xs font-bold text-cobalt hover:text-navy">Simulate a retryable error</button></Card></div></div></AppShell>
+  return <AppShell><PageIntro eyebrow="Analyze a report" title="Bring the report into focus." copy="Upload a file or enter values manually, then review the extracted table before opening plain-language explanations." actions={<DemoPill>Report upload</DemoPill>} /><Card className="mb-6 p-2"><div className="grid grid-cols-2 gap-2"><button onClick={() => setMode('upload')} className={`rounded-xl px-4 py-3 text-sm font-bold transition ${mode === 'upload' ? 'bg-cobalt text-white' : 'text-slate-500 hover:bg-slate-50'}`} aria-pressed={mode === 'upload'}><CloudUpload className="mr-2 inline h-4 w-4" />Upload report</button><button onClick={() => setMode('manual')} className={`rounded-xl px-4 py-3 text-sm font-bold transition ${mode === 'manual' ? 'bg-cobalt text-white' : 'text-slate-500 hover:bg-slate-50'}`} aria-pressed={mode === 'manual'}><ClipboardList className="mr-2 inline h-4 w-4" />Enter values manually</button></div></Card><div className="grid gap-6 xl:grid-cols-[1.25fr_0.75fr]"><Card className="p-5 sm:p-8">{mode === 'upload' && <><div onDragOver={e => { e.preventDefault(); setDragActive(true) }} onDragLeave={() => setDragActive(false)} onDrop={e => { e.preventDefault(); setDragActive(false); void handleFile(e.dataTransfer.files[0]) }} className={`rounded-[22px] border-2 border-dashed p-7 text-center transition sm:p-12 ${dragActive ? 'border-cobalt bg-cobalt/[0.05]' : 'border-slate-200 bg-slate-50/70'}`}><span className="mx-auto flex h-14 w-14 items-center justify-center rounded-2xl bg-white text-cobalt shadow-sm"><CloudUpload className="h-7 w-7" /></span><h3 className="mt-5 text-lg font-extrabold tracking-[-0.03em] text-navy">Drop your report here</h3><p className="mx-auto mt-2 max-w-sm text-sm leading-6 text-slate-500">PDF, JPG, or PNG up to 10 MB. Files are sent to your configured Flask backend when available.</p><input ref={inputRef} type="file" accept=".pdf,.jpg,.jpeg,.png" className="hidden" onChange={e => void handleFile(e.target.files?.[0])} /><div className="mt-6 flex flex-wrap justify-center gap-3"><button onClick={() => inputRef.current?.click()} className="action-button button-primary"><UploadCloud className="h-4 w-4" />Browse files</button><button onClick={() => void loadSample()} className="action-button button-secondary">Use sample report</button></div><p className="mt-5 flex items-center justify-center gap-1.5 text-[10px] font-semibold uppercase tracking-[0.14em] text-slate-400"><LockKeyhole className="h-3 w-3" />Connected upload handler</p></div>{file && <div className="mt-5 flex items-center justify-between rounded-2xl border border-slate-200 bg-white p-3"><div className="flex min-w-0 items-center gap-3"><span className="flex h-9 w-9 items-center justify-center rounded-xl bg-cobalt/10 text-cobalt"><Paperclip className="h-4 w-4" /></span><div className="min-w-0"><p className="truncate text-sm font-bold text-navy">{file.name}</p><p className="mt-1 text-xs text-slate-400">{(file.size / 1024 / 1024).toFixed(2)} MB · {processing ? 'Uploading to backend…' : 'Ready for review'}</p></div></div><button onClick={() => { setFile(null); setUploadedReport(null) }} className="rounded-lg p-2 text-slate-400 hover:bg-slate-50 hover:text-red-500" aria-label="Remove file"><X className="h-4 w-4" /></button></div>}{error && <p className="mt-3 flex items-center gap-2 text-xs font-semibold text-red-600"><CircleAlert className="h-4 w-4 shrink-0" /><span>{error}</span></p>}{uploadedReport && !error && <div className="mt-3 rounded-2xl border border-emerald-200 bg-emerald-50/70 px-4 py-3 text-xs text-emerald-900"><p className="font-bold">Uploaded to Flask backend</p><p className="mt-0.5">{file?.name ?? 'Report'} · ID: <span className="font-mono">{uploadedReport.id}</span></p></div>}</>}{mode === 'manual' && <div className="rounded-2xl bg-cobalt/[0.05] p-4"><p className="text-sm font-bold text-navy">Manual entry mode</p><p className="mt-1 text-xs leading-5 text-slate-500">Use the fields below when you want to review values without uploading a file.</p></div>}{processing && <div className="mt-5 space-y-3"><Skeleton className="h-4 w-2/3"/><Skeleton className="h-12 w-full"/><Skeleton className="h-12 w-full"/></div>}{request.status === 'error' && <div className="mt-5"><RetryState message={request.error} onRetry={() => { setSimulateError(false); void loadSample() }} /></div>}{(mode === 'manual' || file || sampleLoaded) && !processing && request.status !== 'error' && <div className="mt-6">
+    <div className="mb-4 flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-slate-200 bg-slate-50/80 p-3.5">
+      <div className="flex flex-wrap items-center gap-2 text-xs font-bold">
+        <span className="rounded-lg bg-white px-2.5 py-1 text-navy shadow-2xs">Total: {reviewSummary.total}</span>
+        <span className="rounded-lg bg-emerald-50 px-2.5 py-1 text-emerald-700 border border-emerald-200">Within Range: {reviewSummary.normal}</span>
+        <span className="rounded-lg bg-rose-50 px-2.5 py-1 text-rose-700 border border-rose-200">Needs Attention: {reviewSummary.attention}</span>
+        {reviewSummary.unlisted > 0 && (
+          <span className="rounded-lg bg-slate-100 px-2.5 py-1 text-slate-600 border border-slate-200">Unlisted: {reviewSummary.unlisted}</span>
+        )}
+      </div>
+      <div className="inline-flex rounded-xl border border-slate-200 bg-white p-0.5 text-xs font-bold">
+        <button type="button" onClick={() => setRowFilter('all')} className={`rounded-lg px-3 py-1.5 transition ${rowFilter === 'all' ? 'bg-cobalt text-white' : 'text-slate-500 hover:text-navy'}`}>
+          All ({reviewSummary.total})
+        </button>
+        <button type="button" onClick={() => setRowFilter('attention')} className={`rounded-lg px-3 py-1.5 transition ${rowFilter === 'attention' ? 'bg-rose-600 text-white' : 'text-slate-500 hover:text-navy'}`}>
+          Needs Attention ({reviewSummary.attention})
+        </button>
+      </div>
+    </div>
+    <LabValueReviewTable rows={filteredReviewRows} onChange={updateRow} onRemove={removeRow} onAdd={addRow}/>
+    {filteredReviewRows.length > 0 && (
+      <div className="mt-4 rounded-2xl border border-slate-100 bg-white p-4">
+        <p className="text-[11px] font-extrabold uppercase tracking-[0.12em] text-slate-400">Range gauge preview</p>
+        <div className="mt-3 grid gap-2.5 sm:grid-cols-2">
+          {filteredReviewRows.map(row => (
+            <div key={row.id} className="flex items-center justify-between gap-3 rounded-xl border border-slate-100 px-3 py-2">
+              <div className="min-w-0">
+                <p className="truncate text-xs font-bold text-navy">{row.name || 'Unnamed parameter'}</p>
+                <p className="text-[11px] text-slate-500">{row.value || '—'} {row.unit}</p>
+              </div>
+              <ReviewRangeGauge row={row} />
+            </div>
+          ))}
+        </div>
+      </div>
+    )}
+    <div className="mt-4 flex flex-wrap items-center justify-between gap-3"><p className="text-xs text-slate-500">Review the extracted parameters before opening explanations.</p><ActionButton onClick={openReviewedResults}>Review explanations <ArrowRight className="h-4 w-4"/></ActionButton></div>
+  </div>}</Card><div className="space-y-5"><FamilyProfileSelector value={familyProfile} onChange={setFamilyProfile}/><PrivacyScrubPreview enabled={privacyScrub} onChange={setPrivacyScrub}/><PrivacyNotice/><Card className="p-5"><div className="flex items-center gap-2"><span className="flex h-8 w-8 items-center justify-center rounded-xl bg-teal/10 text-teal"><FileCheck2 className="h-4 w-4" /></span><h3 className="text-sm font-bold text-navy">What happens next?</h3></div><div className="mt-5 grid gap-4">{['Choose upload or manual entry', 'Review names, values, units, and ranges', 'Open explanations and doctor prompts'].map((item, index) => <div key={item} className="flex gap-3"><span className="data-number text-xs font-bold text-cobalt">0{index + 1}</span><p className="text-xs leading-5 text-slate-500">{item}</p></div>)}</div></Card><Card className="p-5"><p className="eyebrow">Testing states</p><p className="mt-3 text-xs leading-5 text-slate-500">The retryable error state is wired through the local demo API seam for frontend testing.</p><button onClick={() => { setSimulateError(true); void loadSample() }} className="mt-4 text-xs font-bold text-cobalt hover:text-navy">Simulate a retryable error</button></Card></div></div></AppShell>
 }
 
 function ReportResultsPage() {
